@@ -1,9 +1,15 @@
 name: Deploy
 
 on:
-  push:
+  # Deploy only after CI has actually run and passed on main — previously
+  # this also triggered on `push`, so a red CI run on main did not stop
+  # api-deploy/web-deploy from shipping the same broken commit.
+  workflow_run:
+    workflows: ["CI"]
     branches: [main]
-  # Allow manual trigger from GitHub UI
+    types: [completed]
+  # Allow manual trigger from GitHub UI (bypasses the CI gate deliberately —
+  # e.g. re-running a deploy for infra-only changes).
   workflow_dispatch:
 
 concurrency:
@@ -11,16 +17,34 @@ concurrency:
   cancel-in-progress: false  # don't cancel production deploys mid-flight
 
 jobs:
+  # Gate: only proceed if this run was manually dispatched, or the CI run
+  # that triggered us actually succeeded. Every job below depends on this.
+  gate:
+    name: CI gate
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    steps:
+      - name: CI passed — proceeding with deploy
+        run: echo "ok"
+
   # ─── Next.js → Vercel ────────────────────────────────────────────────────
+  # Canary pattern: deploy a preview build first, smoke-test it, and only
+  # promote to production if the smoke test passes. Previously this deployed
+  # straight to --prod with no gate — a broken build shipped to every user
+  # immediately, with the Playwright smoke spec run separately in CI never
+  # actually blocking the production URL from changing.
   web-deploy:
     name: Deploy frontend to Vercel
     runs-on: ubuntu-latest
+    needs: gate
     defaults:
       run:
         working-directory: apps/web
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - uses: pnpm/action-setup@v4
 
@@ -33,6 +57,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
       - name: Link Vercel project
         # vercel deploy without a link matches an existing project by
         # directory name for the build itself, but never associates the
@@ -42,34 +69,56 @@ jobs:
         # so subsequent steps in this job pick up the right project.
         run: pnpm dlx vercel@latest link --yes --token="${{ secrets.VERCEL_TOKEN }}"
 
-      - name: Deploy to Vercel
-        # --scope is for team accounts only — this deploys under a personal
-        # account, where the token is already scoped correctly by default.
-        # The Vercel CLI also refuses to run if VERCEL_ORG_ID is set without
-        # a matching VERCEL_PROJECT_ID — since no project is linked yet, omit
-        # both and let this first deploy auto-create the project. Once it
-        # exists, set VERCEL_PROJECT_ID (from the Vercel dashboard) as a repo
-        # secret so future deploys reuse the same project instead of forking
-        # a new one each run.
+      - name: Deploy preview build
+        id: preview
+        # No --prod: this creates a preview deployment on its own URL
+        # without touching production traffic.
         run: |
-          pnpm dlx vercel@latest deploy \
-            --prod \
+          url=$(pnpm dlx vercel@latest deploy \
             --token="${{ secrets.VERCEL_TOKEN }}" \
             --confirm \
             --archive=tgz \
-            --yes \
-            2>&1
+            --yes)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test the preview deployment
+        run: pnpm exec playwright test e2e/smoke.spec.ts --project=chromium
+        env:
+          E2E_BASE_URL: ${{ steps.preview.outputs.url }}
+
+      - name: Upload traces on smoke failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canary-smoke-traces
+          path: apps/web/test-results/
+          retention-days: 7
+
+      - name: Promote preview to production
+        # Only reached if the smoke test above passed — a failing smoke
+        # test stops the job here and production traffic is untouched.
+        run: |
+          pnpm dlx vercel@latest promote "${{ steps.preview.outputs.url }}" \
+            --token="${{ secrets.VERCEL_TOKEN }}" \
+            --yes
 
   # ─── Modal workers ────────────────────────────────────────────────────────
   api-deploy:
     name: Deploy API workers to Modal
     runs-on: ubuntu-latest
+    needs: gate
     defaults:
       run:
         working-directory: apps/api
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # packages/intel (football_pipeline) is a submodule and must be
+          # populated before `modal deploy` mounts it into the image via
+          # add_local_dir — without this the image ships an empty intel dir.
+          submodules: recursive
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
@@ -79,8 +128,8 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
 
-      - name: Install dependencies (with ASR extra)
-        run: uv sync --extra asr
+      - name: Install dependencies (with ASR + intel extras)
+        run: uv sync --extra asr --extra intel
 
       - name: Deploy to Modal
         run: uv run modal deploy modal_app.py
@@ -92,12 +141,15 @@ jobs:
   infra-deploy:
     name: Deploy Pulumi infrastructure
     runs-on: ubuntu-latest
+    needs: gate
     defaults:
       run:
         working-directory: infra
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - uses: pnpm/action-setup@v4
 
@@ -105,9 +157,13 @@ jobs:
         with:
           node-version: 20
           cache: pnpm
-          cache-dependency-path: infra/pnpm-lock.yaml
+          # infra is now a pnpm-workspace member (see pnpm-workspace.yaml) —
+          # there is no separate infra/pnpm-lock.yaml, everything resolves
+          # through the root lockfile.
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Install dependencies
+        working-directory: .
         run: pnpm install --frozen-lockfile
 
       - name: Configure Pulumi

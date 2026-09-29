@@ -1,3 +1,8 @@
+# Build context is the repo root (see docker-compose.yml) so this image can
+# mount packages/intel (football_pipeline, a git submodule) — apps/api alone
+# can't see outside itself. Build with:
+#   docker build -f apps/api/Dockerfile -t aidirector-api .
+
 # ─── Stage 1: dependency builder ─────────────────────────────────────────────
 FROM python:3.12-slim AS builder
 
@@ -10,35 +15,50 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 
 # Copy only the dependency manifests first so this layer is cached
 # as long as dependencies don't change.
-COPY pyproject.toml ./
-COPY src/ ./src/
-COPY workers/ ./workers/
+COPY apps/api/pyproject.toml ./
+COPY apps/api/src/ ./src/
+COPY apps/api/workers/ ./workers/
+COPY packages/intel/ ./intel/
 
-# Install into /build/.venv (no-system-python keeps it isolated)
-RUN uv sync --extra asr --no-dev --no-editable
+# Install into /build/.venv (no-system-python keeps it isolated). The
+# "intel" extra pulls in opencv/numpy/pytesseract/anthropic — required at
+# import time by apps/api/workers/scene_analysis_worker.py's real
+# football_pipeline call path, not just by the optional ASR transcription.
+RUN uv sync --extra asr --extra intel --no-dev --no-editable
 
 # ─── Stage 2: runtime ────────────────────────────────────────────────────────
 FROM python:3.12-slim AS runtime
 
 WORKDIR /app
 
-# ffmpeg for rendering + fonts-liberation for drawtext title burn-in
+# ffmpeg for rendering, fonts-liberation for drawtext title burn-in,
+# tesseract-ocr + libgl1/libglib2.0-0 for football_pipeline's scoreboard OCR
+# (opencv-python-headless still links against these at import time).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     fonts-liberation \
+    tesseract-ocr \
+    libgl1 \
+    libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy the pre-built venv and source from builder
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/src /app/src
 COPY --from=builder /app/workers /app/workers
+COPY --from=builder /app/intel /app/intel
 
 # Alembic migrations bundled so the container can run `alembic upgrade head`
-COPY alembic/ /app/alembic/
-COPY alembic.ini /app/alembic.ini
+COPY apps/api/alembic/ /app/alembic/
+COPY apps/api/alembic.ini /app/alembic.ini
+COPY apps/api/docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN chmod +x /app/docker-entrypoint.sh
 
 ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH="/app/src" \
+    # /app/src → the `api` package. /app → the `workers` package (enqueued
+    # by string name as "workers.scene_analysis_worker...", see jobs.py).
+    # /app/intel → football_pipeline (the OmegaClips submodule).
+    PYTHONPATH="/app/src:/app:/app/intel" \
     PYTHONUNBUFFERED=1 \
     # Point drawtext to Liberation Sans (installed above)
     FFMPEG_DRAWTEXT_FONT="/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
@@ -51,6 +71,9 @@ EXPOSE 8000
 
 USER aidirector
 
-# Default: run the FastAPI app.
-# Override CMD to run alembic migrations or the RQ worker.
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
+
+# Default: run the FastAPI app. Override CMD for the RQ worker.
+# Set RUN_MIGRATIONS=true (only on the api service) to run
+# `alembic upgrade head` before startup — see docker-entrypoint.sh.
 CMD ["sh", "-c", "uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 2"]

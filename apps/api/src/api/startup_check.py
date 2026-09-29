@@ -33,9 +33,11 @@ _WARN: list[tuple[str, str]] = [
     ("STRIPE_WEBHOOK_SECRET", "Stripe — webhook validation will reject all events"),
     ("CLERK_WEBHOOK_SECRET", "Clerk webhook — tenant sync will silently fail until a public endpoint exists"),
     ("ANTHROPIC_API_KEY", "Director Agent — AI plan generation unavailable"),
+    ("DEEPGRAM_API_KEY", "ASR transcription — clip subtitles will fall back to no captions"),
     ("PROVENANCE_SIGNING_KEY_B64", "Provenance — rendered clips will not be signed"),
     ("SENTRY_DSN", "Error tracking disabled — production errors will be silent"),
     ("LOGFIRE_TOKEN", "Structured logging disabled — reduced observability"),
+    ("METRICS_TOKEN", "/metrics returns 503 in production until this is set"),
 ]
 
 

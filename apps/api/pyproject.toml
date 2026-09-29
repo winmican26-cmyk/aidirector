@@ -30,6 +30,18 @@ dependencies = [
 
 [project.optional-dependencies]
 asr = ["faster-whisper>=1.1"]
+# Runtime deps for packages/intel (football_pipeline) + apps/api/workers,
+# which import cv2/numpy/pytesseract at module load time. Kept here (not
+# only in the standalone workers/ workspace member) because apps/api/workers
+# is the real, deployed worker implementation — see apps/api/modal_app.py
+# and docker-compose.yml's `worker` service.
+intel = [
+    "opencv-python-headless>=4.10",
+    "numpy>=2.0",
+    "pytesseract>=0.3",
+    "pillow>=11.0",
+    "anthropic>=0.42",
+]
 
 [build-system]
 requires = ["hatchling"]

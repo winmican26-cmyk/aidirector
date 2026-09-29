@@ -12,6 +12,14 @@
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.production up -d
 
 services:
+  # Prevent `docker compose -f docker-compose.yml -f docker-compose.prod.yml up`
+  # from also starting the local dev Postgres/Redis containers — production
+  # points at external Neon + Upstash instead (see .env.production).
+  postgres:
+    profiles: ["dev-only"]
+  redis:
+    profiles: ["dev-only"]
+
   api:
     # Override build args for a tagged production image
     image: aidirector/api:${TAG:-latest}
@@ -19,6 +27,12 @@ services:
       args:
         - BUILDKIT_INLINE_CACHE=1
     restart: always
+    # Production api/worker talk to external Neon + Upstash (DATABASE_URL /
+    # REDIS_URL above), not the local containers — the base file's
+    # depends_on: [postgres, redis] doesn't apply here. Compose merges
+    # depends_on by default (an empty mapping/list here won't clear it) —
+    # !reset forces a full replace instead.
+    depends_on: !reset {}
     deploy:
       resources:
         limits:
@@ -40,6 +54,9 @@ services:
       # Point to external Neon Postgres + Upstash Redis (set in .env.production)
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
+      # Only the api service runs migrations on startup — not worker, which
+      # shares this image but would otherwise race it (see docker-entrypoint.sh).
+      RUN_MIGRATIONS: "true"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request, sys; r=urllib.request.urlopen('http://localhost:8000/health'); sys.exit(0 if r.status==200 else 1)"]
       interval: 15s
@@ -52,6 +69,7 @@ services:
   worker:
     image: aidirector/api:${TAG:-latest}
     restart: always
+    depends_on: !reset {}
     deploy:
       resources:
         limits:

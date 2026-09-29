@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   BookOpen,
+  Code2,
   Film,
   LayoutGrid,
   LineChart,
@@ -26,6 +27,7 @@ export const NAV = [
 ];
 
 export const NAV_BOTTOM = [
+  { href: "/developers", label: "Developers", icon: Code2 },
   { href: "/app/settings/billing", label: "Settings", icon: Settings },
 ];
 

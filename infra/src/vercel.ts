@@ -9,7 +9,7 @@
  *   - Environment Variables: Read + Write
  */
 
-import * as vercel from "@pulumi/vercel";
+import * as vercel from "@pulumiverse/vercel";
 import * as pulumi from "@pulumi/pulumi";
 
 export interface VercelResources {
@@ -37,14 +37,18 @@ export function createVercelResources(config: pulumi.Config): VercelResources {
     serverlessFunctionRegion: "fra1", // Frankfurt — close to Neon Postgres
   });
 
-  // Production environment variables
-  const envVars: { key: string; value: string; target: string[] }[] = [
-    { key: "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", value: process.env.CLERK_PUBLISHABLE_KEY || "", target: ["production", "preview"] },
-    { key: "CLERK_SECRET_KEY", value: process.env.CLERK_SECRET_KEY || "", target: ["production", "preview"] },
-    { key: "NEXT_PUBLIC_API_URL", value: process.env.API_BASE_URL || "https://api.aidirector.io", target: ["production"] },
-    { key: "NEXT_PUBLIC_SENTRY_DSN", value: process.env.NEXT_PUBLIC_SENTRY_DSN || "", target: ["production", "preview"] },
-    { key: "SENTRY_ORG", value: process.env.SENTRY_ORG || "", target: ["production"] },
-    { key: "SENTRY_PROJECT", value: process.env.SENTRY_PROJECT || "", target: ["production"] },
+  // Production environment variables. `sensitive` must be explicit — Vercel
+  // rejects the request otherwise (@pulumiverse/vercel v5.x). NEXT_PUBLIC_*
+  // vars are bundled into the client JS by Next.js at build time, so marking
+  // them "sensitive" (write-only, unreadable afterwards) would be actively
+  // wrong — only genuine server-side secrets are sensitive.
+  const envVars: { key: string; value: string; target: string[]; sensitive: boolean }[] = [
+    { key: "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", value: process.env.CLERK_PUBLISHABLE_KEY || "", target: ["production", "preview"], sensitive: false },
+    { key: "CLERK_SECRET_KEY", value: process.env.CLERK_SECRET_KEY || "", target: ["production", "preview"], sensitive: true },
+    { key: "NEXT_PUBLIC_API_URL", value: process.env.API_BASE_URL || "https://api.aidirector.io", target: ["production"], sensitive: false },
+    { key: "NEXT_PUBLIC_SENTRY_DSN", value: process.env.NEXT_PUBLIC_SENTRY_DSN || "", target: ["production", "preview"], sensitive: false },
+    { key: "SENTRY_ORG", value: process.env.SENTRY_ORG || "", target: ["production"], sensitive: false },
+    { key: "SENTRY_PROJECT", value: process.env.SENTRY_PROJECT || "", target: ["production"], sensitive: false },
   ];
 
   for (const ev of envVars) {
@@ -54,6 +58,7 @@ export function createVercelResources(config: pulumi.Config): VercelResources {
         key: ev.key,
         value: ev.value,
         targets: ev.target,
+        sensitive: ev.sensitive,
       });
     }
   }

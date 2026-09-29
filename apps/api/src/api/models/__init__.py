@@ -31,6 +31,8 @@ from api.models.usage import UsageEvent, UsageEventType
 from api.models.brief_templates import BriefTemplate
 from api.models.corrections import PlanCorrection
 from api.models.analytics import AnalyticsEvent
+from api.models.webhooks import WebhookDelivery, WebhookEndpoint
+from api.models.api_keys import ApiKey
 
 __all__ = [
     "Base",
@@ -60,4 +62,7 @@ __all__ = [
     "BriefTemplate",
     "PlanCorrection",
     "AnalyticsEvent",
+    "WebhookEndpoint",
+    "WebhookDelivery",
+    "ApiKey",
 ]

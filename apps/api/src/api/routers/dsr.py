@@ -25,7 +25,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from api.deps import DbSession, TenantRow
+from api.deps import AdminClaims, DbSession, TenantRow
 from api.models import Tenant
 
 log = logging.getLogger(__name__)
@@ -202,11 +202,15 @@ def export_data(
 
 @router.post("/execute-pending", response_model=ExecutePendingOut)
 def execute_pending_deletions(
-    tenant: TenantRow,
+    admin: AdminClaims,
     db: DbSession,
     dry_run: bool = True,
 ) -> ExecutePendingOut:
     """Execute pending deletions whose grace period has expired.
+
+    Admin-only: this iterates and hard-deletes data for every tenant whose
+    grace period has lapsed, not just the caller's own tenant. Requires an
+    admin-role JWT claim — a regular tenant token is rejected with 403.
 
     By default runs in dry_run mode. Set `dry_run=false` for actual deletion.
     Also runs automatically via Modal cron daily.

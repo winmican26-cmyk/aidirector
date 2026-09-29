@@ -90,6 +90,29 @@ def persist_export_artifact(
     except Exception:
         log.exception("export_persistence: failed to record Stripe meter for export")
 
+    # Notify tenant-registered webhook endpoints (fire-and-forget — a
+    # delivery failure must never fail or roll back the export write).
+    try:
+        from api.services.webhook_delivery import deliver_webhook_event
+
+        deliver_webhook_event(
+            db,
+            tenant_id=job.tenant_id,
+            event_type="export.created",
+            payload={
+                "event": "export.created",
+                "export_id": str(row.id),
+                "job_id": str(job.id),
+                "render_output_id": str(inputs.render_output_id),
+                "platform": inputs.platform,
+                "export_status": row.export_status,
+                "storage_uri": inputs.storage_uri,
+                "filename": inputs.filename,
+            },
+        )
+    except Exception:
+        log.exception("export_persistence: failed to deliver export.created webhook")
+
     return row
 
 

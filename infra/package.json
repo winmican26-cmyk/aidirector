@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "install": "pulumi install",
+    "pulumi:install": "pulumi install",
     "preview": "pulumi preview --stack prod",
     "up": "pulumi up --stack prod --yes",
     "destroy": "pulumi destroy --stack prod --yes"
@@ -11,7 +11,7 @@
   "dependencies": {
     "@pulumi/pulumi": "^3.142.0",
     "@pulumi/cloudflare": "^5.44.0",
-    "@pulumi/vercel": "^3.0.0",
+    "@pulumiverse/vercel": "^5.4.1",
     "@pulumi/github": "^6.4.0",
     "@pulumi/random": "^4.17.0"
   },

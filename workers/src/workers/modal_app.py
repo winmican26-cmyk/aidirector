@@ -1,7 +1,14 @@
-"""Modal application — images, secrets, and the function registry.
+"""Modal application — fixture-based cloud-proof probes (NOT the deployed app).
 
-Phase 10 promotion: this file is the **real** entrypoint for the cloud
-worker fleet. Operators run:
+`apps/api/modal_app.py` is what `.github/workflows/deploy.yml` actually
+deploys and what `apps/api/src/api/routers/jobs.py` enqueues against
+(`workers.scene_analysis_worker.run_analysis` / `workers.render_worker.
+execute_render_job`, resolved from `apps/api/workers/`, not this package).
+
+This file is kept as a standalone harness for attesting that each pipeline
+stage can execute *inside a Modal container* against a synthetic fixture —
+useful for verifying the Modal image/mount setup in isolation without a
+real job/DB/R2 round-trip. Operators run:
 
     modal token new
     modal secret create aidirector \

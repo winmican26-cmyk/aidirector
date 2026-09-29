@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     sentry_dsn: str = ""
     logfire_token: str = ""
 
+    # Shared secret for scraping /metrics in production (Prometheus scrape
+    # config, not a user — Clerk JWTs don't apply here). See api.deps
+    # .require_metrics_access. Optional in dev/staging.
+    metrics_token: str = ""
+
     provenance_signing_key_b64: str = ""
     provenance_key_id: str = "default-v1"
 

@@ -1,0 +1,26 @@
+# Code ownership. GitHub only enforces this as a review requirement if
+# "Require review from Code Owners" is turned on for the branch protection
+# rule on `main` (Settings → Branches) — this file alone doesn't gate merges.
+#
+# Order matters: later patterns override earlier ones for overlapping paths.
+
+# Default owner for everything not matched below.
+*                                       @MickaZana
+
+# Billing, auth, and data-deletion paths — money and user data. Worth a
+# second look even on a solo-operator repo (i.e. when a collaborator is
+# added later, these are the paths that should never merge unreviewed).
+apps/api/src/api/routers/billing.py    @MickaZana
+apps/api/src/api/routers/webhooks.py   @MickaZana
+apps/api/src/api/routers/dsr.py        @MickaZana
+apps/api/src/api/services/billing.py   @MickaZana
+apps/api/src/api/services/dsr.py       @MickaZana
+apps/api/src/api/auth.py               @MickaZana
+apps/api/src/api/deps.py               @MickaZana
+
+# Infrastructure and CI/CD — a bad change here can break every deploy.
+.github/workflows/                     @MickaZana
+infra/                                 @MickaZana
+docker-compose*.yml                    @MickaZana
+apps/api/Dockerfile                    @MickaZana
+apps/web/Dockerfile                    @MickaZana

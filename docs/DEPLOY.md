@@ -161,8 +161,10 @@ vercel --prod
 
 1. Go to Stripe dashboard → Developers → Webhooks → Add endpoint
 2. URL: `https://api.aidirector.io/api/webhooks/stripe`
-3. Events to listen for:
-   - `customer.subscription.created`
+3. Events to listen for (must match the handlers in
+   `apps/api/src/api/routers/webhooks.py` — any event registered here but
+   not handled there is a silent no-op, not a bug, but it's also dead
+   configuration; keep this list and the handler in sync):
    - `customer.subscription.updated`
    - `customer.subscription.deleted`
    - `invoice.payment_succeeded`

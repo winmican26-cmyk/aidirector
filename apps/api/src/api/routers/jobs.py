@@ -12,6 +12,16 @@ Sprint 6.2 additions:
     with the same upload + inputs)
   - GET /api/jobs/{id}/audit — structured audit trail export (JSON)
   - GET /api/jobs/{id}/compliance-report — full compliance report
+
+Public API key access (Sprint 7 — see api.deps.TenantRowViaApiKeyOrJwt):
+GET /jobs, GET /jobs/{id}, and GET /jobs/{id}/view additionally accept an
+`Authorization: Bearer aid_live_...` API key, not just a Clerk JWT. These
+three were chosen because they're the read-only "what's the status of my
+upload/clip" endpoints external tooling actually needs (upload -> job ->
+clip retrieval), and carry no write or billing side effects. Every other
+route in this file (create/replay/audit/compliance-report) stays
+JWT-only — those either mutate state or export sensitive compliance data,
+so they're deliberately NOT exposed to API keys in this pass.
 """
 
 from __future__ import annotations
@@ -26,7 +36,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from api.deps import DbSession, TenantRow
+from api.deps import DbSession, TenantRow, TenantRowViaApiKeyOrJwt
 from api.rate_limit import limiter
 from api.models import (
     ClipCandidate,
@@ -129,7 +139,7 @@ def create_job(request: Request, req: JobCreate, tenant: TenantRow, db: DbSessio
 
 
 @router.get("", response_model=list[JobRowOut])
-def list_jobs(tenant: TenantRow, db: DbSession) -> list[JobRowOut]:
+def list_jobs(tenant: TenantRowViaApiKeyOrJwt, db: DbSession) -> list[JobRowOut]:
     rows = (
         db.execute(select(Job).where(Job.tenant_id == tenant.id).order_by(Job.created_at.desc()))
         .scalars()
@@ -139,7 +149,7 @@ def list_jobs(tenant: TenantRow, db: DbSession) -> list[JobRowOut]:
 
 
 @router.get("/{job_id}", response_model=JobRowOut)
-def get_job(job_id: uuid.UUID, tenant: TenantRow, db: DbSession) -> JobRowOut:
+def get_job(job_id: uuid.UUID, tenant: TenantRowViaApiKeyOrJwt, db: DbSession) -> JobRowOut:
     job = db.execute(
         select(Job).where(Job.id == job_id, Job.tenant_id == tenant.id)
     ).scalar_one_or_none()
@@ -149,7 +159,7 @@ def get_job(job_id: uuid.UUID, tenant: TenantRow, db: DbSession) -> JobRowOut:
 
 
 @router.get("/{job_id}/view", response_model=JobView)
-def get_job_view(job_id: uuid.UUID, tenant: TenantRow, db: DbSession) -> JobView:
+def get_job_view(job_id: uuid.UUID, tenant: TenantRowViaApiKeyOrJwt, db: DbSession) -> JobView:
     """Composite view — everything a job-page needs in one round-trip."""
     view = build_job_view(db, tenant=tenant, job_id=job_id)
     if view is None:

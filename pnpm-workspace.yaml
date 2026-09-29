@@ -1,2 +1,9 @@
 packages:
   - "apps/web"
+  - "infra"
+
+# next@15.5.25 still vendors an old postcss@8.4.31 internally (GHSA-fxqj-rqcc-2cmp
+# and friends — arbitrary file read / path traversal / XSS via source maps).
+# Force the patched version across the tree until Next.js updates its own pin.
+overrides:
+  postcss: "^8.5.23"

@@ -64,6 +64,11 @@ const nextConfig: NextConfig = {
   // Pin the file-tracing root to apps/web so the monorepo lockfile at the
   // repo root doesn't drag Next.js up a level (was causing /_next route 404s).
   outputFileTracingRoot: path.resolve(__dirname),
+  // "standalone" produces a minimal self-contained server bundle for the
+  // Dockerfile (apps/web/Dockerfile) — set only for that build, not for the
+  // primary Vercel deploy path (deploy.yml), which has its own optimized
+  // output format and doesn't want/need this.
+  ...(process.env.NEXT_OUTPUT_STANDALONE === "true" ? { output: "standalone" as const } : {}),
 
   async headers() {
     return [

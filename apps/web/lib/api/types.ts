@@ -276,6 +276,7 @@ export interface ExportUrl {
 
 export interface BriefTemplate {
   id: string;
+  tenant_id: string;
   name: string;
   description: string | null;
   sport: string | null;
@@ -284,6 +285,8 @@ export interface BriefTemplate {
   pacing: string | null;
   hook_phrases: string[];
   tags: string[];
+  is_public: boolean;
+  use_count: number;
   created_at: string;
   updated_at: string;
 }
@@ -297,6 +300,25 @@ export interface BriefTemplateCreate {
   pacing?: string;
   hook_phrases?: string[];
   tags?: string[];
+  is_public?: boolean;
+}
+
+// --- API keys (developer portal) -------------------------------------------
+
+export interface ApiKey {
+  id: string;
+  tenant_id: string;
+  name: string;
+  /** e.g. "aid_live_a1b2c3d4" — display only, never enough to authenticate. */
+  key_prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+/** One-time create response — the only time the raw key is ever visible. */
+export interface ApiKeyCreated extends ApiKey {
+  key: string;
 }
 
 // --- Usage events ---------------------------------------------------------

@@ -61,6 +61,7 @@ def run_analysis(payload: dict) -> dict:
         transition(db, job, JobStatus.RUNNING.value, reason="scene_analysis_started")
         db.commit()
         source_key = upload.r2_key
+        tenant_id = str(job.tenant_id)
 
     # Download source file from R2
     import tempfile
@@ -89,7 +90,9 @@ def run_analysis(payload: dict) -> dict:
         candidates = _run_omega_clips(job_id, source_path, log, content_type=upload.sport)
 
         # Run Director Agent LLM (or deterministic fallback)
-        director_plan = _run_director_agent(job_id, candidates, log, content_type=upload.sport)
+        director_plan = _run_director_agent(
+            job_id, candidates, log, content_type=upload.sport, tenant_id=tenant_id
+        )
 
         # Persist Scene, ClipCandidate, and DirectorPlan rows + transition
         with SessionLocal() as db:
@@ -164,6 +167,27 @@ def run_analysis(payload: dict) -> dict:
             transition(db, job, JobStatus.SUCCEEDED.value, reason="scene_analysis_complete")
             db.commit()
 
+            # Notify tenant-registered webhook endpoints (fire-and-forget —
+            # a delivery failure must never fail or roll back the pipeline).
+            try:
+                from api.services.webhook_delivery import deliver_webhook_event
+
+                deliver_webhook_event(
+                    db,
+                    tenant_id=job.tenant_id,
+                    event_type="job.completed",
+                    payload={
+                        "event": "job.completed",
+                        "job_id": str(job.id),
+                        "upload_id": str(job.upload_id),
+                        "status": JobStatus.SUCCEEDED.value,
+                        "clips_selected": len(selected),
+                    },
+                )
+                db.commit()
+            except Exception:
+                log.exception("scene_analysis: failed to deliver job.completed webhook job=%s", job_id)
+
             # 4. Auto-enqueue render for each selected clip
             for clip in selected:
                 queue_for("render-cpu").enqueue(
@@ -195,6 +219,28 @@ def run_analysis(payload: dict) -> dict:
                     reason=f"scene_analysis_error: {exc}",
                 )
                 db.commit()
+
+                # Notify tenant-registered webhook endpoints (fire-and-forget).
+                try:
+                    from api.services.webhook_delivery import deliver_webhook_event
+
+                    deliver_webhook_event(
+                        db,
+                        tenant_id=job.tenant_id,
+                        event_type="job.failed",
+                        payload={
+                            "event": "job.failed",
+                            "job_id": str(job.id),
+                            "upload_id": str(job.upload_id),
+                            "status": JobStatus.FAILED.value,
+                            "error": str(exc),
+                        },
+                    )
+                    db.commit()
+                except Exception:
+                    log.exception(
+                        "scene_analysis: failed to deliver job.failed webhook job=%s", job_id
+                    )
         return {"job_id": job_id, "status": "error", "error": str(exc)}
     finally:
         import shutil
@@ -326,10 +372,22 @@ def _run_omega_clips(job_id: str, source_path, log, content_type: str = "footbal
         shutil.rmtree(workspace, ignore_errors=True)
 
 
-def _run_director_agent(job_id: str, candidates: list[dict], log, content_type: str = "football") -> dict:
+def _run_director_agent(
+    job_id: str,
+    candidates: list[dict],
+    log,
+    content_type: str = "football",
+    tenant_id: str | None = None,
+) -> dict:
     """Call Anthropic to build a DirectorPlan from ranked candidates.
 
     Falls back to deterministic top-6 by score when the LLM is unavailable.
+
+    When `tenant_id` is given, appends few-shot examples from that tenant's
+    past DirectorPlan corrections (see `api.services.correction_aggregator`)
+    — this is the Adaptive Director Agent learning loop: previously this
+    function built a plain prompt with no memory of past corrections, so
+    the aggregator existed but nothing in the real pipeline ever called it.
     """
     try:
         import json
@@ -349,10 +407,29 @@ def _run_director_agent(job_id: str, candidates: list[dict], log, content_type: 
             f"'selected_clips' containing the top candidates by fi_score. "
             f"Candidates: {candidates[:24]}"
         )
+
+        messages: list[dict] = []
+        if tenant_id:
+            try:
+                from api.services.correction_aggregator import get_few_shot_prompt_snippet
+
+                with SessionLocal() as fs_db:
+                    snippet = get_few_shot_prompt_snippet(fs_db, tenant_id=tenant_id)
+                if snippet:
+                    messages.append({"role": "user", "content": snippet})
+                    messages.append(
+                        {"role": "assistant", "content": "Understood — I'll apply those patterns."}
+                    )
+            except Exception as fs_exc:
+                # Few-shot learning is an enhancement, not a requirement —
+                # a lookup failure must not block plan generation.
+                log.warning("director_agent: few-shot lookup failed for tenant=%s: %s", tenant_id, fs_exc)
+        messages.append({"role": "user", "content": prompt})
+
         message = client.messages.create(
             model="claude-sonnet-4-6",
             max_tokens=1024,
-            messages=[{"role": "user", "content": prompt}],
+            messages=messages,
         )
 
         # Iterate over content blocks to handle both TextBlock and ThinkingBlock

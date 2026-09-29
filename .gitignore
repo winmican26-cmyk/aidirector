@@ -3,6 +3,7 @@
 .env.local
 .env.*.local
 .env.development.local
+.env.production
 .env.production.local
 
 # Python
@@ -86,6 +87,10 @@ apps/api/_probe_phase6_fixtures/
 apps/api/_probe_phase7_fixtures/
 apps/api/_probe_phase8_fixtures/
 apps/api/_local_storage/
+
+# Scratch / proof-of-work artifacts (cleaning up for production)
+tess180.txt
+video-work/
 
 # Windows device files
 nul

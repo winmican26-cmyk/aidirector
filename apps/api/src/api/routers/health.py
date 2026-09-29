@@ -11,7 +11,11 @@ from api.config import get_settings
 router = APIRouter()
 log = logging.getLogger(__name__)
 
-_QUEUES = ["q:render-cpu", "q:cv", "q:llm", "q:export"]
+# Pipeline-class names as `queue_for()` expects them (it prepends "q:"
+# itself — passing "q:render-cpu" here double-prefixes to "q:q:render-cpu",
+# a Redis key nothing ever enqueues to, so this always reported depth 0
+# regardless of real backlog).
+_QUEUES = ["render-cpu", "cv", "llm", "export"]
 
 
 @router.get("/health")

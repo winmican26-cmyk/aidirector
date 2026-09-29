@@ -58,6 +58,6 @@ export function createGithubResources(
   }
 
   return {
-    secrets: pulumi.output({}),
+    secrets: pulumi.output({} as Record<string, string>),
   };
 }

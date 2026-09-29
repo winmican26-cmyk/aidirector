@@ -18,7 +18,7 @@
 set -euo pipefail
 
 TARGET="${1:-staging}"
-COMPOSE_FILE="apps/api/docker-compose.yml"
+COMPOSE_FILE="docker-compose.yml"
 HEALTH_URL="${HEALTH_URL:-http://localhost:8000/health}"
 GIT_SHA="${GIT_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo 'dev')}"
 DEPLOY_TAG="aidirector-api:${GIT_SHA}"

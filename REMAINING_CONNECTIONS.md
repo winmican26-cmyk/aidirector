@@ -163,7 +163,7 @@
 - [ ] Create products + prices in Stripe Dashboard
 - [ ] Copy **Secret Key** → `STRIPE_SECRET_KEY`
 - [ ] Configure **Stripe Webhook** → `POST {API_URL}/webhooks/stripe`
-      - Subscribe to events: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`
+      - Subscribe to events (must match `apps/api/src/api/routers/webhooks.py`'s handlers): `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_succeeded`, `invoice.payment_failed`
 - [ ] Copy **Webhook signing secret** → `STRIPE_WEBHOOK_SECRET`
 
 ---

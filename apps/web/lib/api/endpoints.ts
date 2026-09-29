@@ -5,6 +5,8 @@
  */
 import type { ApiClient } from "./client";
 import type {
+  ApiKey,
+  ApiKeyCreated,
   BriefTemplate,
   BriefTemplateCreate,
   DirectorPlan,
@@ -169,6 +171,28 @@ export class Endpoints {
   }
   deleteBriefTemplate(id: string) {
     return this.client.delete<void>(`/api/brief-templates/${id}`);
+  }
+  listMarketplaceTemplates(sport?: string) {
+    const params = sport ? `?sport=${encodeURIComponent(sport)}` : "";
+    return this.client.get<BriefTemplate[]>(`/api/brief-templates/marketplace${params}`);
+  }
+  forkBriefTemplate(id: string) {
+    return this.client.post<BriefTemplate>(`/api/brief-templates/${id}/fork`, {});
+  }
+
+  // --- API keys (developer portal) --------------------------------------
+  /**
+   * Create a new API key. The raw key is returned ONLY in this response —
+   * it is never retrievable again after this call.
+   */
+  createApiKey(name: string) {
+    return this.client.post<ApiKeyCreated>("/api/api-keys", { name });
+  }
+  listApiKeys() {
+    return this.client.get<ApiKey[]>("/api/api-keys");
+  }
+  revokeApiKey(id: string) {
+    return this.client.delete<void>(`/api/api-keys/${id}`);
   }
 
 }

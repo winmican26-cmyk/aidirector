@@ -39,8 +39,16 @@ cd apps/api && alembic upgrade head
 # 5. Run dev servers (separate terminals)
 pnpm --filter @aidirector/web dev         # Next.js on :3000
 uv run --package api uvicorn api.main:app --reload --port 8000
-modal serve workers/src/workers/modal_app.py
+
+# RQ worker — processes q:cv / q:render-cpu / q:llm / q:export.
+# Must run with cwd=apps/api and apps/api itself on PYTHONPATH (not just
+# apps/api/src), so `workers.scene_analysis_worker` / `workers.render_worker`
+# (apps/api/workers/, enqueued by string name from routers/jobs.py) resolve.
+# docker-compose does this via Dockerfile's PYTHONPATH; for bare `uv run`:
+cd apps/api && PYTHONPATH=src:. uv run rq worker --url redis://localhost:6379 q:render-cpu q:cv q:llm q:export
 ```
+
+Note: `apps/api/modal_app.py` is the deployed Modal app (see `.github/workflows/deploy.yml`) — not `workers/src/workers/modal_app.py`, which is an earlier cloud-proof harness kept for its fixture-based probe entrypoints (`ping_intel`, `analyze_scene_fixture`, etc.) and isn't part of the production path.
 
 ## Updating the OmegaClips engine
 

@@ -1,12 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { BookOpen, Plus, Trash2, ChevronRight, Tag, Zap } from "lucide-react";
+import { BookOpen, Plus, Trash2, ChevronRight, Tag, Zap, Store, GitFork, Globe2 } from "lucide-react";
 import { TopBar } from "@/components/layout/TopBar";
 import { Surface } from "@/design-system/Surface";
 import { Badge } from "@/design-system/Badge";
 import { Button } from "@/design-system/Button";
-import { useBriefTemplates, BriefTemplateCreate } from "@/hooks/useBriefTemplates";
+import { useBriefTemplates, useTemplateMarketplace, BriefTemplateCreate } from "@/hooks/useBriefTemplates";
 import { cn } from "@/lib/cn";
 import { toast } from "@/stores/toast-store";
 
@@ -15,7 +15,60 @@ const STYLE_OPTIONS = ["ffmpeg_basic", "sports_hype", "documentary"];
 const PACING_OPTIONS = ["fast", "medium", "slow"];
 const CAPTION_OPTIONS = ["sports_hype", "minimal", "documentary"];
 
+type Tab = "mine" | "marketplace";
+
 export default function TemplatesPage() {
+  const [tab, setTab] = React.useState<Tab>("mine");
+
+  return (
+    <>
+      <TopBar
+        title="Brief Templates"
+        subtitle="Reusable director briefs — sport context, style, pacing, and hook phrases"
+        trailing={
+          <div className="flex items-center gap-1 rounded-lg bg-[color:var(--color-surface-2)] p-1">
+            <TabButton active={tab === "mine"} onClick={() => setTab("mine")} icon={BookOpen}>
+              My templates
+            </TabButton>
+            <TabButton active={tab === "marketplace"} onClick={() => setTab("marketplace")} icon={Store}>
+              Marketplace
+            </TabButton>
+          </div>
+        }
+      />
+      {tab === "mine" ? <MyTemplatesTab /> : <MarketplaceTab />}
+    </>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  icon: Icon,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ComponentType<{ className?: string }>;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+        active
+          ? "bg-[color:var(--color-surface-1)] text-[color:var(--color-text-primary)] shadow-sm"
+          : "text-[color:var(--color-text-tertiary)] hover:text-[color:var(--color-text-secondary)]"
+      )}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      {children}
+    </button>
+  );
+}
+
+function MyTemplatesTab() {
   const { templates, loading, error, create, remove } = useBriefTemplates();
   const [selected, setSelected] = React.useState<string | null>(null);
   const [showForm, setShowForm] = React.useState(false);
@@ -32,6 +85,7 @@ export default function TemplatesPage() {
     pacing: "",
     hook_phrases: [],
     tags: [],
+    is_public: false,
   });
   const [hookInput, setHookInput] = React.useState("");
   const [tagInput, setTagInput] = React.useState("");
@@ -51,7 +105,7 @@ export default function TemplatesPage() {
       const created = await create(body);
       setShowForm(false);
       setSelected(created.id);
-      setForm({ name: "", sport: "", render_style: "", caption_style: "", pacing: "", hook_phrases: [], tags: [] });
+      setForm({ name: "", sport: "", render_style: "", caption_style: "", pacing: "", hook_phrases: [], tags: [], is_public: false });
       setHookInput("");
       setTagInput("");
     } catch (error) {
@@ -89,18 +143,14 @@ export default function TemplatesPage() {
 
   return (
     <>
-      <TopBar
-        title="Brief Templates"
-        subtitle="Reusable director briefs — sport context, style, pacing, and hook phrases"
-        trailing={
-          <Button size="sm" onClick={() => { setShowForm(true); setSelected(null); }}>
-            <Plus className="h-3.5 w-3.5 mr-1.5" />
-            New template
-          </Button>
-        }
-      />
+      <div className="px-6 lg:px-8 pt-6 flex items-center justify-end">
+        <Button size="sm" onClick={() => { setShowForm(true); setSelected(null); }}>
+          <Plus className="h-3.5 w-3.5 mr-1.5" />
+          New template
+        </Button>
+      </div>
 
-      <div className="px-6 lg:px-8 py-8 flex gap-6 h-[calc(100vh-4rem)] overflow-hidden">
+      <div className="px-6 lg:px-8 py-6 flex gap-6 h-[calc(100vh-8rem)] overflow-hidden">
         {/* ── List pane ── */}
         <div className="w-72 shrink-0 flex flex-col gap-3 overflow-y-auto">
           {loading && (
@@ -230,6 +280,17 @@ export default function TemplatesPage() {
                   )}
                 </Field>
 
+                <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={!!form.is_public}
+                    onChange={(e) => setForm((f) => ({ ...f, is_public: e.target.checked }))}
+                    className="h-4 w-4 rounded border-[color:var(--color-border-soft)] accent-[color:var(--color-accent-green)]"
+                  />
+                  <Globe2 className="h-3.5 w-3.5 text-[color:var(--color-text-tertiary)]" />
+                  <span>Share on the marketplace — other tenants can fork it</span>
+                </label>
+
                 <div className="flex gap-3 pt-2">
                   <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Create template"}</Button>
                   <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>Cancel</Button>
@@ -242,7 +303,14 @@ export default function TemplatesPage() {
             <Surface variant="card" className="p-6 max-w-xl space-y-5">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h2 className="text-base font-semibold">{selectedTemplate.name}</h2>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-semibold">{selectedTemplate.name}</h2>
+                    {selectedTemplate.is_public && (
+                      <Badge tone="accent" className="gap-1 normal-case">
+                        <Globe2 className="h-3 w-3" /> Public · {selectedTemplate.use_count} fork{selectedTemplate.use_count === 1 ? "" : "s"}
+                      </Badge>
+                    )}
+                  </div>
                   {selectedTemplate.description && (
                     <p className="text-sm text-[color:var(--color-text-secondary)] mt-1">{selectedTemplate.description}</p>
                   )}
@@ -304,6 +372,86 @@ export default function TemplatesPage() {
         </div>
       </div>
     </>
+  );
+}
+
+function MarketplaceTab() {
+  const { templates, loading, error, fork } = useTemplateMarketplace();
+  const [forking, setForking] = React.useState<string | null>(null);
+
+  const handleFork = async (id: string, name: string) => {
+    setForking(id);
+    try {
+      await fork(id);
+      toast.success("Template forked", `"${name}" was copied to My templates.`);
+    } catch (e) {
+      toast.error("Could not fork template", e instanceof Error ? e.message : "Please try again.");
+    } finally {
+      setForking(null);
+    }
+  };
+
+  return (
+    <div className="px-6 lg:px-8 py-6">
+      {loading && (
+        <Surface variant="card" className="text-center py-10 text-sm text-[color:var(--color-text-tertiary)]">
+          Loading marketplace…
+        </Surface>
+      )}
+      {error && (
+        <Surface variant="card" className="text-center py-10 text-sm text-[color:var(--color-accent-red)]">
+          {error}
+        </Surface>
+      )}
+      {!loading && !error && templates.length === 0 && (
+        <Surface variant="card" className="text-center py-16">
+          <Store className="mx-auto h-8 w-8 text-[color:var(--color-text-tertiary)] mb-3" strokeWidth={1.5} />
+          <p className="text-sm text-[color:var(--color-text-secondary)]">No public templates yet</p>
+          <p className="text-xs text-[color:var(--color-text-tertiary)] mt-1">
+            Mark one of your templates as public to be the first here.
+          </p>
+        </Surface>
+      )}
+      {templates.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {templates.map((t) => (
+            <Surface key={t.id} variant="card" className="p-5 flex flex-col gap-3">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="text-sm font-semibold leading-snug">{t.name}</h3>
+                <Badge tone="accent" className="shrink-0 gap-1 normal-case">
+                  <GitFork className="h-3 w-3" /> {t.use_count}
+                </Badge>
+              </div>
+              {t.description && (
+                <p className="text-xs text-[color:var(--color-text-secondary)] line-clamp-2">{t.description}</p>
+              )}
+              <div className="flex flex-wrap gap-1">
+                {t.sport && (
+                  <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[color:var(--color-surface-3)] text-[color:var(--color-text-tertiary)]">
+                    {t.sport}
+                  </span>
+                )}
+                {t.pacing && (
+                  <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[color:var(--color-surface-3)] text-[color:var(--color-text-tertiary)]">
+                    {t.pacing}
+                  </span>
+                )}
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="mt-1 self-start"
+                disabled={forking === t.id}
+                onClick={() => handleFork(t.id, t.name)}
+              >
+                <GitFork className="h-3.5 w-3.5 mr-1.5" />
+                {forking === t.id ? "Forking…" : "Fork to my templates"}
+              </Button>
+            </Surface>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

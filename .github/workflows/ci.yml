@@ -18,6 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # opencv-python-headless (the "intel" extra) still links against
+      # these on Linux even though it has no GUI deps of its own.
+      - name: Install native deps for the intel extra (opencv/pytesseract)
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr libgl1 libglib2.0-0
+
       - name: Install uv
         uses: astral-sh/setup-uv@v4
         with:
@@ -26,8 +31,8 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
 
-      - name: Install dependencies (with ASR extra)
-        run: uv sync --extra asr
+      - name: Install dependencies (with ASR + intel extras)
+        run: uv sync --extra asr --extra intel
 
       - name: Run unit tests
         run: uv run pytest tests/unit/ -v --tb=short --no-header
@@ -40,6 +45,41 @@ jobs:
             'RENDER_MANIFEST_VERSION was reset to 1 — bump it when schema changes'
           print('schema version ok:', RENDER_MANIFEST_VERSION)
           "
+
+  # This is the pipeline's real pre-flight abort check: renders 4 real clips
+  # end to end (title, srt, ffmpeg) from a checked-in fixture video. It was
+  # written to be run manually before a deploy, which meant it never actually
+  # blocked anything — gate deploys on it here instead.
+  api-integration:
+    name: API integration test (render pipeline)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies (with ASR extra)
+        run: uv sync --extra asr
+
+      - name: Run integration test
+        run: uv run pytest tests/integration/ -v --tb=short --no-header -m integration
+        env:
+          SOURCE_VIDEO: ${{ github.workspace }}/packages/intel/sample_football.mp4
 
   api-alembic-check:
     name: Alembic migration consistency
@@ -73,6 +113,29 @@ jobs:
           assert len(heads) == 1, f'Multiple alembic heads found: {heads}. Squash them before merging.'
           print('alembic head ok:', heads[0])
           "
+
+  # ─── Pulumi infra (type-check only — no credentials to actually preview/up) ─
+  infra-typecheck:
+    name: Infra type-check (Pulumi)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        working-directory: infra
+        run: pnpm exec tsc --noEmit
 
   # ─── Next.js web ───────────────────────────────────────────────────────────
   web-test:
@@ -201,7 +264,21 @@ jobs:
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_ZW5kbGVzcy1wb2xsaXdvZy0wLmNsZXJrLmFjY291bnRzLmRldiQ
 
       - name: Run Lighthouse CI
+        # No continue-on-error: this must actually block regressions (per
+        # docs/launch_checklist.md's Performance/Accessibility thresholds),
+        # not just report them. lighthouserc.json runs 3x and asserts the
+        # median to keep this from flaking on noisy CI runners.
         run: pnpm dlx @lhci/cli@0.14.x autorun
+
+      - name: Upload Lighthouse reports
+        # lighthouserc.json writes to ./lhci_reports (upload: filesystem) —
+        # without this step the reports only ever exist on the ephemeral
+        # runner and vanish the moment the job ends.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-reports
+          path: apps/web/lhci_reports/
+          retention-days: 30
         env:
           LHCI_GITHUB_APP_TOKEN: ${{ secrets.LHCI_GITHUB_APP_TOKEN }}
-        continue-on-error: true

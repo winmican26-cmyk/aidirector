@@ -1,0 +1,40 @@
+# Overrides the root .dockerignore for `docker build -f apps/web/Dockerfile`
+# (that root file excludes apps/web entirely — it's tuned for the API
+# image's build context instead). Same build context (repo root, for the
+# pnpm workspace lockfile), different exclusions.
+
+.git
+.github
+.vscode
+.claude
+.agents
+.venv
+.pnpm-store
+.pytest_cache
+.ruff_cache
+.turbo
+**/node_modules
+**/.next
+**/__pycache__
+**/*.pyc
+
+# Secrets — never send these to the Docker daemon / bake into a layer.
+.env
+.env.*
+!.env.example
+
+# Unrelated app trees / large local media / scratch output.
+apps/api
+apps/_local_storage
+packages/intel
+video-work
+lilla-fika-graphics
+lilla-fika-png-pages
+sample-inspect
+infra/node_modules
+workers
+
+# Logs and local dev scratch files.
+*.log
+dev-audit.log
+nul
