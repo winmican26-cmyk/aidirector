@@ -28,16 +28,3 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
   redirect: vi.fn(),
 }));
-
-// Mock Clerk
-vi.mock("@clerk/nextjs", () => ({
-  auth: () => Promise.resolve({ userId: "test_user", orgId: null }),
-  currentUser: () => Promise.resolve({ id: "test_user" }),
-  useAuth: () => ({ userId: "test_user", orgId: null, isSignedIn: true }),
-  useUser: () => ({ user: { id: "test_user" }, isLoaded: true }),
-  SignedIn: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children),
-  SignedOut: () => null,
-  SignInButton: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children),
-  ClerkProvider: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children),
-  UserButton: () => null,
-}));

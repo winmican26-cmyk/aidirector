@@ -16,7 +16,7 @@ const page = await context.newPage();
 await page.goto(`${baseURL}/`, { waitUntil: "domcontentloaded" });
 
 const rl = readline.createInterface({ input, output });
-await rl.question("Sign in normally through Clerk in the opened browser, then press Enter here: ");
+await rl.question("Sign in normally through Google sign-in in the opened browser, then press Enter here: ");
 await rl.close();
 
 await fs.mkdir(path.dirname(path.resolve(statePath)), { recursive: true });

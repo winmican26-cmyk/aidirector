@@ -39,29 +39,23 @@
 
 ---
 
-## 3. 🔐 Clerk (Authentication)
+## 3. 🔐 Firebase Authentication
 
 | Item | Detail |
 |------|--------|
-| **Provider** | [clerk.com](https://clerk.com) |
-| **What to do** | Create application, configure webhook |
-| **Env vars** | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_WEBHOOK_SECRET` |
-| **Where used** | `apps/web/` (frontend auth), `apps/api/` (JWT verification, webhook) |
-| **Pulumi** | Manual only (Clerk is dashboard-only) |
-| **Severity** | 🔴 Critical — all authenticated endpoints return 401 |
+| **Provider** | [Firebase Authentication](https://console.firebase.google.com/) |
+| **What to do** | Enable Google sign-in, register web app, authorize production domains |
+| **Env vars** | `FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID` |
+| **Where used** | `apps/web/` (Google sign-in + ID tokens), `apps/api/` (Firebase JWT verification) |
+| **Pulumi** | Manual only (Firebase console setup) |
+| **Severity** | 🔴 Critical — authenticated endpoints return 401 without a valid Firebase ID token |
 
-- [ ] Create Clerk application named "aidirector"
-- [ ] Copy **Publishable Key** → `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
-- [ ] Copy **Secret Key** → `CLERK_SECRET_KEY`
-- [ ] Configure **Clerk Webhook** → `POST {API_URL}/webhooks/clerk`
-      - Subscribe to events: `user.created`, `user.updated`, `organization.created`, `organizationMembership.created`
-- [ ] Copy **Webhook signing secret** → `CLERK_WEBHOOK_SECRET`
-- [ ] Configure **OAuth providers** (optional): Google, GitHub, etc.
-- [ ] Update **redirect URLs** in Clerk Dashboard:
-      - Sign in: `{APP_URL}/sign-in`
-      - Sign up: `{APP_URL}/sign-up`
-      - After sign in: `{APP_URL}/app`
-      - After sign up: `{APP_URL}/app`
+- [ ] Enable the Google provider under Firebase Authentication → Sign-in method
+- [ ] Register the web app and set the five Firebase environment variables listed above
+- [ ] Add local and production app domains under Firebase Authentication → Settings → Authorized domains
+- [ ] Set the same project ID in the API environment as `FIREBASE_PROJECT_ID`
+- [ ] Apply database migrations (`alembic upgrade head`) to rename the stored identity column to `firebase_uid`
+- [ ] Verify Google sign-in and an authenticated API request in the deployed app
 
 ---
 
@@ -216,9 +210,7 @@
 |----------|--------|--------|
 | `DATABASE_URL` | Neon Postgres | API env / Modal secret `aidirector-db` |
 | `REDIS_URL` | Upstash Redis | API env / Modal secret `aidirector-redis` |
-| `CLERK_SECRET_KEY` | Clerk Dashboard | API env + Vercel env + GitHub secret |
-| `CLERK_PUBLISHABLE_KEY` | Clerk Dashboard | API env + Vercel env + GitHub secret |
-| `CLERK_WEBHOOK_SECRET` | Clerk Dashboard (Webhooks) | API env + GitHub secret |
+| `FIREBASE_PROJECT_ID` | Firebase project settings | API env + worker env |
 
 ### 🟡 Warning (degraded but running)
 
@@ -252,11 +244,10 @@
 | Variable | Source |
 |----------|--------|
 | `NEXT_PUBLIC_API_URL` | API deployment URL |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk Dashboard |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_URL` | `/sign-in` |
-| `NEXT_PUBLIC_CLERK_SIGN_UP_URL` | `/sign-up` |
-| `NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL` | `/app` |
-| `NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL` | `/app` |
+| `NEXT_PUBLIC_FIREBASE_API_KEY` | Firebase web app config |
+| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | Firebase web app config |
+| `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | Firebase project settings |
+| `NEXT_PUBLIC_FIREBASE_APP_ID` | Firebase web app config |
 
 ---
 
@@ -285,6 +276,6 @@ modal deploy apps/api/modal_app.py
 git push origin main
 
 # 4. Configure webhooks
-#    Clerk → POST {API_URL}/webhooks/clerk
+#    Firebase Authentication → enable Google provider and authorize app domains
 #    Stripe → POST {API_URL}/webhooks/stripe
 ```

@@ -85,7 +85,7 @@ def presign(
     upload_id = uuid.uuid4()
     r2_key = f"tenant/{tenant.id}/upload/{upload_id}/{req.filename}"
 
-    user = db.execute(select(User).where(User.clerk_user_id == claims.user_id)).scalar_one_or_none()
+    user = db.execute(select(User).where(User.firebase_uid == claims.user_id)).scalar_one_or_none()
 
     upload = Upload(
         id=upload_id,

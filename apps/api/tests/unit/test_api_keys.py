@@ -13,7 +13,7 @@ Covers:
   - `require_tenant_via_api_key_or_jwt` (the auth dependency public routes
     opt into) accepts a valid API key end-to-end against a real router
     (`GET /api/v1/jobs`), and rejects a revoked one — without touching the
-    existing Clerk-JWT-only routes.
+    existing Firebase-JWT-only routes.
 """
 from __future__ import annotations
 
@@ -153,7 +153,7 @@ class TestVerifyApiKey:
 # --- router: tenant scoping ------------------------------------------------------
 
 def _build_client(engine, tenant_id: str):
-    from api.auth import ClerkClaims
+    from api.auth import AuthClaims
     from api.deps import require_claims
     from api.db import get_db
     from api.main import create_app
@@ -168,7 +168,7 @@ def _build_client(engine, tenant_id: str):
             db.close()
 
     app = create_app()
-    app.dependency_overrides[require_claims] = lambda: ClerkClaims(
+    app.dependency_overrides[require_claims] = lambda: AuthClaims(
         user_id="user_1", tenant_id=tenant_id, email="a@b.com", role="member"
     )
     app.dependency_overrides[get_db] = _override_get_db
@@ -255,7 +255,7 @@ class TestJobsRouteAcceptsApiKey:
         owner = _build_client(shared_engine, "tenant_x")
         raw_key = owner.post("/api/v1/api-keys", json={"name": "external tool"}).json()["key"]
 
-        # A fresh client with NO Clerk override — only the API key header —
+        # A fresh client with NO Firebase auth override — only the API key header —
         # must still resolve to the same tenant via require_tenant_via_api_key_or_jwt.
         from api.db import get_db
         from api.main import create_app

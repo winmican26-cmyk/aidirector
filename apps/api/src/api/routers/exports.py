@@ -51,27 +51,52 @@ def get_export_url(
     if output is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Render output not found")
 
-    if not output.storage_uri:
+    # RenderOutput stores the clip location in `r2_key`.
+    # In production this is a full storage URI: "r2://bucket/key" or "local:///abs/path".
+    # In dev (no R2 credentials) it is "local:///abs/path" written by put_local_file().
+    storage_uri = output.r2_key
+    if not storage_uri:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "Render output has no storage URI — render may still be in progress",
         )
 
-    # Parse storage URI → R2 key
+    # Parse storage URI → scheme + key/path
     try:
-        _, key = r2.parse_storage_uri(output.storage_uri)
+        scheme, key_or_path = r2.parse_storage_uri(storage_uri)
     except ValueError:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Invalid storage URI")
 
-    # Verify the object exists before issuing a URL
-    head = r2.head_object(key)
+    # Local mode: the file lives on disk; return the local path as the URL.
+    # (Only reachable during local dev — never in production.)
+    if scheme == "local":
+        from pathlib import Path as _Path
+
+        local_file = _Path(key_or_path)
+        if not local_file.exists():
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                "Rendered file not found on disk — it may have been cleaned up",
+            )
+        # In local dev, return the absolute POSIX path as a file:// URL so
+        # the browser (or curl) can reach it directly.
+        download_url = local_file.as_uri()
+        return ExportUrlResponse(
+            url=download_url,
+            expires_in_seconds=3600,
+            render_output_id=str(render_output_id),
+            r2_key=key_or_path,
+        )
+
+    # R2 mode: verify the object exists before issuing a presigned URL.
+    head = r2.head_object(key_or_path)
     if head is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
             "File not found in storage — it may have been deleted",
         )
 
-    download_url = r2.signed_get_url(key, expires_s=3600)
+    download_url = r2.signed_get_url(key_or_path, expires_s=3600)
 
     # Attach provenance headers + write C2PA sidecar if signing is configured
     try:

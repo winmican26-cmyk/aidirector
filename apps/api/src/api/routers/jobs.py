@@ -15,7 +15,7 @@ Sprint 6.2 additions:
 
 Public API key access (Sprint 7 — see api.deps.TenantRowViaApiKeyOrJwt):
 GET /jobs, GET /jobs/{id}, and GET /jobs/{id}/view additionally accept an
-`Authorization: Bearer aid_live_...` API key, not just a Clerk JWT. These
+`Authorization: Bearer aid_live_...` API key, not just a Firebase ID token. These
 three were chosen because they're the read-only "what's the status of my
 upload/clip" endpoints external tooling actually needs (upload -> job ->
 clip retrieval), and carry no write or billing side effects. Every other

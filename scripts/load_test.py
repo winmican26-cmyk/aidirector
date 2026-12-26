@@ -26,22 +26,22 @@ Suggested scenarios (from docs/BUILD_PLAN_80_to_100.md §S8-4):
 
 ── Why most tasks here are unauthenticated ─────────────────────────────────
 Every real endpoint under /api/v1/* (apps/api/src/api/routers/uploads.py,
-jobs.py, ...) requires a Clerk-issued JWT — apps/api/src/api/deps.py's
+jobs.py, ...) requires a Firebase ID token — apps/api/src/api/deps.py's
 `require_claims()` rejects any request without a valid
-`Authorization: Bearer <token>` that `api.auth.verify_clerk_jwt()` accepts
-(RS256, verified against Clerk's JWKS). Locust cannot run the Clerk OAuth
-flow, and minting a real, signed test JWT requires a live Clerk test-instance
-secret this script has no business embedding.
+`Authorization: Bearer <token>` that `api.auth.verify_firebase_token()` accepts
+(RS256, verified against Google/Firebase's public keys). Locust cannot run the
+Firebase sign-in flow, and minting a real, signed test ID token requires a
+live Firebase client/project credential this script has no business embedding.
 
 So: by default, load only hits the endpoints that need no auth at all
 (/health, /health/db, /health/queue, /health/r2, /health/stripe — see
 apps/api/src/api/routers/health.py). If you export a real bearer token —
 
-    export LOAD_TEST_BEARER_TOKEN="eyJhbGciOi..."   # a real Clerk test-mode JWT
-      # get one: sign in to the app in a browser against a Clerk *test*
-      # instance, open devtools → Application → find the __session cookie,
-      # or call Clerk's backend API to mint a test token for a test user.
-      # NEVER use a production user's token here.
+    export LOAD_TEST_BEARER_TOKEN="eyJhbGciOi..."   # a real Firebase ID token
+      # get one: sign in to the app in a browser against your Firebase
+      # project, open devtools → Network / Application → copy the ID token
+      # from an authenticated request (`Authorization: Bearer ...`) or
+      # `user.getIdToken()`. NEVER use a production user's token here.
 
 — PresignedUploadUser and JobsReaderUser activate and exercise
 POST /api/v1/uploads/presign and GET /api/v1/jobs against a real tenant.
@@ -50,7 +50,7 @@ task immediately no-ops (see `_skip_if_unauthenticated`), so `locust -f
 scripts/load_test.py` never 401-floods the API by default.
 
 We do NOT fake authentication, sign our own JWTs, or bypass
-`verify_clerk_jwt()` — that would test a code path production traffic never
+`verify_firebase_token()` — that would test a code path production traffic never
 takes.
 """
 
@@ -65,7 +65,7 @@ from locust import HttpUser, between, constant, task
 
 # ── Config ────────────────────────────────────────────────────────────────
 
-# A real Clerk test-mode JWT. See the module docstring for how to get one.
+# A real Firebase ID token. See the module docstring for how to get one.
 # Left unset, every authenticated task below is skipped (not faked).
 BEARER_TOKEN = os.environ.get("LOAD_TEST_BEARER_TOKEN", "")
 

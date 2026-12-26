@@ -1,7 +1,7 @@
 /**
  * Typed fetch wrapper.
  *
- * - Auth: pulls a Clerk JWT and sends it as `Authorization: Bearer …`.
+ * - Auth: pulls a Firebase ID token and sends it as `Authorization: Bearer …`.
  * - Errors: turns non-2xx responses into typed `ApiError` instances
  *   with the status code + the response body for surfacing in the UI.
  * - Rate limits: on 429, dispatches a `rate-limited` custom DOM event
@@ -28,7 +28,7 @@ function isNetworkError(error: unknown): error is TypeError {
 
 export interface ApiClientOptions {
   baseUrl: string;
-  /** Returns a fresh Clerk JWT, or null if unauthenticated. */
+  /** Returns a fresh Firebase ID token, or null if unauthenticated. */
   getToken: () => Promise<string | null>;
 }
 

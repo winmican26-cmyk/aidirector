@@ -15,7 +15,7 @@ Protocol:
   - Server sends a heartbeat ping every 30 seconds
 
 The endpoint is unauthenticated at the WebSocket level — the client
-must already have a valid session via Clerk. Job isolation is enforced
+must already have a valid session via Firebase Authentication. Job isolation is enforced
 by the job_id path parameter (the client can only subscribe to events
 for jobs they know the ID of).
 """

@@ -9,7 +9,7 @@ The full architecture and build plan lives at `~/.claude/plans/i-want-to-build-d
 ```
 apps/
   api/          FastAPI control plane (auth, tenants, jobs, billing, R2 presigning)
-  web/          Next.js 15 dashboard (App Router) + Clerk
+  web/          Next.js 15 dashboard (App Router) + Firebase Authentication
 workers/        Modal serverless workers (analyzer, director, renderers)
 packages/
   intel/        Git submodule → github.com/winmican26-cmyk/OmegaClips
@@ -27,7 +27,7 @@ git submodule update --init --recursive
 
 # 2. Copy env file
 cp .env.example .env.local
-# Fill in: Neon, Upstash, R2, Clerk, Stripe, Anthropic, Deepgram, Modal
+# Fill in: Neon, Upstash, R2, Firebase, Stripe, Anthropic, Deepgram, Modal
 
 # 3. Install deps
 pnpm install                              # Node workspaces
@@ -64,7 +64,7 @@ git commit -m "bump intel to <short-sha>"
 
 ## Conventions
 
-- `tenant_id` on every row. Every API handler resolves the current tenant via the Clerk JWT and a single FastAPI dependency.
+- `tenant_id` on every row. Every API handler resolves the current tenant via the Firebase ID token and a single FastAPI dependency.
 - Director Agent output is **always** strict Pydantic JSON. See `apps/api/schemas/director_plan.py`.
 - Renderers read `RenderPlan` JSON, write a `RenderResult` row. Nothing else flows between them.
 - OmegaClips' 272 tests must stay green when the submodule SHA bumps. Run them in CI for the submodule before accepting the bump.

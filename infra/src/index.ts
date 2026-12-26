@@ -9,7 +9,7 @@
  * Resources that require manual setup (documented in README):
  *   - Neon Postgres (no public provisioning API)
  *   - Upstash Redis (no public provisioning API)
- *   - Clerk app & webhooks (dashboard-only)
+ *   - Firebase Authentication (console-only)
  *   - Stripe products & webhooks (dashboard-only)
  *   - Modal token & deployment (CLI-only)
  */

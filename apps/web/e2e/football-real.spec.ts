@@ -6,7 +6,7 @@ const mediaPath = process.env.E2E_FOOTBALL_MEDIA ?? "E:\\Download Folder August 
 const authState = process.env.E2E_AUTH_STATE;
 
 test.describe("real Football upload pipeline", () => {
-  test.skip(!authState, "Set E2E_AUTH_STATE to a legitimate persisted Clerk browser state.");
+  test.skip(!authState, "Set E2E_AUTH_STATE to a legitimate persisted Firebase authenticated browser state.");
 
   test("uploads authorized media and verifies the real job pipeline", async ({ page }, testInfo) => {
     test.skip(!fs.existsSync(mediaPath), `Authorized media not found: ${mediaPath}`);

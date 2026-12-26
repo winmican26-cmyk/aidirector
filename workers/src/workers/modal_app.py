@@ -71,7 +71,7 @@ intel_image = (
 app = modal.App("aidirector")
 
 # Secrets bundle — populate via:
-#   modal secret create aidirector DATABASE_URL=... R2_*=... ANTHROPIC_API_KEY=...
+#   modal secret create aidirector DATABASE_URL=... R2_*=... DEEPSEEK_API_KEY=... ORCHESTRATOR_MODEL=deepseek-chat
 # When absent, ping_intel still works (no DB/R2 needed). The other
 # entrypoints will pick up creds from the secret automatically.
 secrets = [modal.Secret.from_name("aidirector", required_keys=[])]

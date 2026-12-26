@@ -19,14 +19,14 @@ This runbook contains the step-by-step procedure for launching the AI Director b
 # Verify all required environment variables are set on production
 # Frontend (Vercel Dashboard):
 # - NEXT_PUBLIC_API_URL         → https://api.aidirector.app
-# - NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY → pk_xxx
+# - NEXT_PUBLIC_FIREBASE_API_KEY / AUTH_DOMAIN / PROJECT_ID / APP_ID
 # - NEXT_PUBLIC_SENTRY_DSN      → https://xxx@xxx.ingest.sentry.io/xxx
 
 # Backend (docker-compose / hosting):
 # - DATABASE_URL                → postgresql://...
 # - REDIS_URL                   → rediss://...
 # - R2_ACCOUNT_ID / KEY / SECRET
-# - CLERK_SECRET_KEY / WEBHOOK_SECRET
+# - FIREBASE_PROJECT_ID
 # - STRIPE_SECRET_KEY / WEBHOOK_SECRET
 # - ANTHROPIC_API_KEY
 # - MODAL_TOKEN_ID / SECRET
@@ -35,7 +35,7 @@ This runbook contains the step-by-step procedure for launching the AI Director b
 
 **Verify:**
 - [ ] All env vars are set (non-empty) in production
-- [ ] Clerk publishable key starts with `pk_`
+- [ ] Firebase web config is set and matches the API `FIREBASE_PROJECT_ID`
 - [ ] API URL starts with `https://`
 - [ ] Sentry DSN starts with `https://`
 - [ ] Stripe keys are production (not `sk_test_`) — **critical**
@@ -81,7 +81,7 @@ curl -f https://api.aidirector.app/health/queue
 - [ ] Database health returns 200 (SELECT 1)
 - [ ] Redis/queue health returns 200
 - [ ] R2 bucket accessible (presign test)
-- [ ] Clerk webhooks reachable
+- [ ] Firebase Google sign-in enabled and production web domain authorized
 - [ ] Stripe webhooks reachable
 
 ### 4. Database
@@ -145,7 +145,7 @@ pnpm dlx vercel deploy --prod --token="$VERCEL_TOKEN" --confirm
 
 **Verify:**
 - [ ] Landing page loads (https://aidirector.app)
-- [ ] Sign-in flow works (Clerk)
+- [ ] Google sign-in works (Firebase Authentication)
 - [ ] Upload page loads (https://aidirector.app/app/upload)
 - [ ] Terms & privacy pages load
 - [ ] Error boundary renders correctly (test by navigating to /nonexistent)
@@ -168,7 +168,7 @@ node scripts/smoke-test.js
 ```
 
 **Manual smoke tests:**
-- [ ] Anonymous user → landing page → "Get started" → Clerk sign-up
+- [ ] Anonymous user → landing page → "Get started" → Firebase Google sign-in
 - [ ] Upload a small video file → verify upload completes
 - [ ] Verify analytics `project_started` event fires
 - [ ] Verify processing starts (via UI polling)
@@ -266,7 +266,7 @@ Trigger rollback if any of:
 | API base | https://api.aidirector.app |
 | Sentry dashboard | https://sentry.io/organizations/... |
 | Vercel dashboard | https://vercel.com/... |
-| Clerk dashboard | https://clerk.com/... |
+| Firebase Console | https://console.firebase.google.com/ |
 | Stripe dashboard | https://dashboard.stripe.com/... |
 | Neon (DB) | https://console.neon.tech/... |
 | Upstash (Redis) | https://console.upstash.com/... |

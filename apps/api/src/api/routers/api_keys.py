@@ -3,9 +3,9 @@
 Lets a tenant mint API keys from the developer portal (`/developers` in the
 web app) so external tooling can call read-only public API routes (see
 `api.deps.TenantRowViaApiKeyOrJwt` and the routes in `api.routers.jobs`
-that opt into it) without a live Clerk browser session.
+that opt into it) without a live Firebase browser session.
 
-This router itself is tenant-scoped via the EXISTING Clerk-JWT `TenantRow`
+This router itself is tenant-scoped via the Firebase-authenticated `TenantRow`
 dependency, deliberately NOT `TenantRowViaApiKeyOrJwt` — managing your own
 keys (minting new ones, revoking old ones) requires being logged into the
 dashboard, not just holding another API key.

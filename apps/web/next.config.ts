@@ -13,25 +13,23 @@ const configuredApiOrigin = (() => {
 
 const cspDirectives = [
   "default-src 'self'",
-  // Scripts: allow self + Next.js inline chunks + Clerk hosted JS
+  // Scripts: allow self + Next.js inline chunks + Google APIs for Firebase Auth
   isDev
-    ? "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://clerk.com https://*.clerk.accounts.dev"
-    : "script-src 'self' 'unsafe-inline' https://clerk.com https://*.clerk.accounts.dev",
+    ? "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://apis.google.com"
+    : "script-src 'self' 'unsafe-inline' https://apis.google.com",
   // Styles: allow self + inline (Tailwind inlines critical CSS)
   "style-src 'self' 'unsafe-inline'",
-  // Clerk's browser worker is blob-backed; keep worker execution limited to
-  // this app and blob URLs. The documented Clerk requirement is worker-src.
+  // Keep browser workers limited to this app and blob URLs.
   "worker-src 'self' blob:",
   "child-src 'self' blob:",
-  // Images: allow self + data URIs + Clerk avatar CDN + R2 public bucket
-  "img-src 'self' data: blob: https://*.clerk.com https://*.cloudflare.com",
+  // Images: allow self + data URIs + Google user avatars + R2 public bucket
+  "img-src 'self' data: blob: https://*.cloudflare.com https://lh3.googleusercontent.com",
   // Fonts: self only
   "font-src 'self'",
-  // Connect: API + Clerk + Sentry + Stripe
+  // Connect: API + Firebase Auth + Google APIs + Sentry + Stripe
   [
     "connect-src 'self'",
-    "https://clerk.com https://*.clerk.com https://*.clerk.accounts.dev",
-    "https://sentry.io https://*.ingest.sentry.io",
+    "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebaseapp.com https://www.googleapis.com https://sentry.io https://*.ingest.sentry.io",
     "https://api.stripe.com",
     "https://*.r2.cloudflarestorage.com",
     configuredApiOrigin,
@@ -39,8 +37,8 @@ const cspDirectives = [
   ]
     .filter(Boolean)
     .join(" "),
-  // Frames: Stripe payment element only
-  "frame-src https://js.stripe.com https://hooks.stripe.com https://*.clerk.com https://*.clerk.accounts.dev",
+  // Frames: Stripe payment element + Firebase Auth Google Sign-In popup/iframe
+  "frame-src https://js.stripe.com https://hooks.stripe.com https://*.firebaseapp.com https://accounts.google.com",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

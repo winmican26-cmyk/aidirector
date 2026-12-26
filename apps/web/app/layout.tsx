@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ClerkProvider } from "@clerk/nextjs";
+import { FirebaseAuthProvider } from "@/lib/firebase-auth";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -10,28 +10,15 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <ClerkProvider
-      appearance={{
-        variables: {
-          colorPrimary: "#00e6a1",
-          colorBackground: "#0b0d11",
-          colorText: "#f5f7fa",
-          colorInputBackground: "#11151b",
-          colorInputText: "#f5f7fa",
-        },
-        elements: {
-          card: "bg-[color:var(--color-surface-1)] border border-[color:var(--color-border-soft)]",
-        },
-      }}
-    >
-      <html lang="en">
-        <body>
+    <html lang="en">
+      <body>
+        <FirebaseAuthProvider>
           {children}
           {/* Global overlay components — always mounted */}
           <Sprint45Overlays />
-        </body>
-      </html>
-    </ClerkProvider>
+        </FirebaseAuthProvider>
+      </body>
+    </html>
   );
 }
 

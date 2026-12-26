@@ -1,7 +1,7 @@
 """Outbound webhook models — tenant-registered delivery endpoints + audit log.
 
 Distinct from the *inbound* webhook handling in `api.routers.webhooks`
-(Clerk/Stripe signature verification). These models back the outbound
+(Stripe signature verification). These models back the outbound
 notification system: a tenant registers a URL + a set of event names, and
 `api.services.webhook_delivery.deliver_webhook_event` POSTs a signed JSON
 payload to it whenever a subscribed pipeline event fires.

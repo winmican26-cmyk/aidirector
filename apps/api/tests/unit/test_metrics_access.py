@@ -4,7 +4,7 @@
 internal latencies, error rates, and endpoint names off the public internet.
 In dev/staging it stays open (convenient for local inspection); in
 production it now requires a METRICS_TOKEN shared secret, since Prometheus
-scrapers can't carry a Clerk JWT the way `require_admin` would expect.
+scrapers can't carry a Firebase ID token the way `require_admin` would expect.
 """
 from __future__ import annotations
 

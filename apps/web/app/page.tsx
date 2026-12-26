@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { SignedIn, SignedOut, SignInButton } from "@clerk/nextjs";
+import { SignedIn, SignedOut, GoogleSignInButton } from "@/lib/firebase-auth";
 import { LogoMark } from "@/components/brand/LogoMark";
 import {
   ArrowRight,
@@ -310,14 +310,14 @@ export default function Home() {
 
         <div className="flex items-center gap-3">
           <SignedOut>
-            <SignInButton mode="modal">
+            <GoogleSignInButton>
               <Button variant="ghost" size="sm">Sign in</Button>
-            </SignInButton>
-            <SignInButton mode="modal">
+            </GoogleSignInButton>
+            <GoogleSignInButton>
               <Button size="sm">
                 Get started <ArrowRight className="h-3.5 w-3.5" />
               </Button>
-            </SignInButton>
+            </GoogleSignInButton>
           </SignedOut>
           <SignedIn>
             <Button asChild size="sm">
@@ -376,12 +376,12 @@ export default function Home() {
           {/* CTAs */}
           <div className="mt-10 flex items-center justify-center gap-4 flex-wrap">
             <SignedOut>
-              <SignInButton mode="modal">
+              <GoogleSignInButton>
                 <Button size="lg">
                   <Zap className="h-4 w-4" />
                   Start free
                 </Button>
-              </SignInButton>
+              </GoogleSignInButton>
             </SignedOut>
             <SignedIn>
               <Button asChild size="lg">
@@ -496,11 +496,11 @@ export default function Home() {
 
             <div className="mt-10">
               <SignedOut>
-                <SignInButton mode="modal">
+                <GoogleSignInButton>
                   <Button variant="secondary">
                     Try a match <ChevronRight className="h-4 w-4" />
                   </Button>
-                </SignInButton>
+                </GoogleSignInButton>
               </SignedOut>
               <SignedIn>
                 <Button asChild variant="secondary">
@@ -563,11 +563,11 @@ export default function Home() {
 
             <div className="mt-10">
               <SignedOut>
-                <SignInButton mode="modal">
+                <GoogleSignInButton>
                   <Button variant="secondary">
                     See the clips board <ChevronRight className="h-4 w-4" />
                   </Button>
-                </SignInButton>
+                </GoogleSignInButton>
               </SignedOut>
               <SignedIn>
                 <Button asChild variant="secondary">
@@ -671,7 +671,7 @@ export default function Home() {
 
               {/* CTA */}
               <SignedOut>
-                <SignInButton mode="modal">
+                <GoogleSignInButton>
                   <button
                     className="w-full py-3 rounded-xl text-sm font-semibold transition-all"
                     style={
@@ -690,7 +690,7 @@ export default function Home() {
                   >
                     {plan.cta}
                   </button>
-                </SignInButton>
+                </GoogleSignInButton>
               </SignedOut>
               <SignedIn>
                 <Link
@@ -747,12 +747,12 @@ export default function Home() {
             Your first 5 matches are free. No credit card, no setup. Drop a file and the Director ships clips in 3–8 minutes.
           </p>
           <SignedOut>
-            <SignInButton mode="modal">
+            <GoogleSignInButton>
               <Button size="lg">
                 <Zap className="h-4 w-4" />
                 Get started free
               </Button>
-            </SignInButton>
+            </GoogleSignInButton>
           </SignedOut>
           <SignedIn>
             <Button asChild size="lg">

@@ -8,7 +8,7 @@ Security verification for the AI Director beta launch. Each item must be verifie
 
 ## 1. Authentication & Authorization
 
-- [x] Clerk JWT RS256 verification enforced on all `/app/*` routes (middleware.ts)
+- [x] Firebase ID token RS256 verification enforced on all `/app/*` routes (middleware.ts)
 - [x] Tenant isolation via `tenant_id` in all SQLAlchemy queries
 - [x] API JWT verification on all protected endpoints
 - [x] No hardcoded credentials in source code
@@ -29,11 +29,11 @@ Current CSP headers (next.config.ts):
 
 ```
 default-src 'self'
-script-src 'self' 'unsafe-inline' https://clerk.com https://*.clerk.accounts.dev
+script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com
 style-src 'self' 'unsafe-inline'
-img-src 'self' data: blob: https://*.clerk.com https://*.cloudflare.com
+img-src 'self' data: blob: https://*.googleusercontent.com https://*.cloudflare.com
 font-src 'self'
-connect-src 'self' https://clerk.com https://*.clerk.accounts.dev https://sentry.io https://*.ingest.sentry.io https://api.stripe.com
+connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.firebaseapp.com https://www.googleapis.com https://sentry.io https://*.ingest.sentry.io https://api.stripe.com
 frame-src https://js.stripe.com https://hooks.stripe.com
 object-src 'none'
 base-uri 'self'
@@ -43,7 +43,7 @@ upgrade-insecure-requests
 
 **Verification:**
 - [ ] **[MANUAL]** No `unsafe-eval` in production (removed via NODE_ENV check)
-- [ ] **[MANUAL]** All external resources allowed by CSP (Clerk, Sentry, Stripe)
+- [ ] **[MANUAL]** All external resources allowed by CSP (Firebase Auth, Google sign-in, Sentry, Stripe)
 - [ ] **[MANUAL]** CSP headers present on all pages (check browser DevTools → Network)
 - [ ] **[AUTOMATED]** `upgrade-insecure-requests` forces HTTPS
 
@@ -118,7 +118,7 @@ upgrade-insecure-requests
 - [x] Neon Postgres with SSL enforced
 - [x] R2 with per-object access controls (presigned URLs)
 - [x] Stripe webhooks verified via signature
-- [x] Clerk webhooks verified via Svix signature
+- [x] Firebase ID tokens verified against the configured Firebase project and Secure Token JWKS
 - [x] `.env*` files in `.gitignore` (except `.env.example`)
 - [x] `.next` and `node_modules` in `.gitignore`
 

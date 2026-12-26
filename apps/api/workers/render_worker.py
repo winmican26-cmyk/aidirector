@@ -237,14 +237,46 @@ def execute_render_job(payload: dict) -> dict:
             )
 
             if result.status == "succeeded" and result.output_path:
-                r2_key = f"local://{result.output_path}"
+                # Upload rendered file to R2 (or local mirror in dev).
+                # This is what makes clips downloadable — without it the file
+                # sits in a tmp dir on the worker container and is lost when
+                # the container exits, leaving a dead local:// URI in the DB.
+                from pathlib import Path as _Path
+                from api.services import r2 as r2_svc
+                from api.services.r2 import render_key as _render_key
+
+                real_storage_uri = f"local://{result.output_path}"  # safe fallback
+                try:
+                    _r2_object_key = _render_key(
+                        str(job.tenant_id),
+                        manifest.render_job_id,
+                        manifest.output_filename,
+                    )
+                    upload_result = r2_svc.put_local_file(
+                        _Path(result.output_path), _r2_object_key
+                    )
+                    real_storage_uri = upload_result.storage_uri
+                    log.info(
+                        "render_worker: uploaded candidate=%s to storage uri=%s bytes=%d",
+                        manifest.candidate_id,
+                        real_storage_uri,
+                        upload_result.bytes,
+                    )
+                except Exception as upload_exc:
+                    log.error(
+                        "render_worker: R2 upload failed for candidate=%s — "
+                        "clip will not be downloadable: %s",
+                        manifest.candidate_id,
+                        upload_exc,
+                    )
+
                 complete_render_job(
                     db,
                     job=job,
                     render_job=render_job_row,
                     manifest=manifest,
                     result=result,
-                    r2_key=r2_key,
+                    r2_key=real_storage_uri,
                 )
                 log.info(
                     "render_worker: candidate=%s status=succeeded elapsed=%.1fs",

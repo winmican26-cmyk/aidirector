@@ -293,7 +293,7 @@ def export_tenant_data(db: Session, *, tenant_id: uuid.UUID) -> dict:
             "users": [
                 {
                     "id": str(u.id),
-                    "clerk_user_id": u.clerk_user_id,
+                    "firebase_uid": u.firebase_uid,
                     "email": u.email,
                     "role": u.role,
                     "created_at": u.created_at.isoformat() if u.created_at else None,

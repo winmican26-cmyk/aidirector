@@ -1,9 +1,9 @@
 """API key model — long-lived credentials for the public developer API.
 
-Distinct from Clerk JWTs (short-lived, browser-session auth). An `ApiKey` is
+Distinct from Firebase ID tokens (short-lived, browser-session auth). An `ApiKey` is
 a tenant-scoped credential a customer generates from the developer portal
 (`POST /api-keys`) so external tooling — a CI pipeline, a script — can call
-read-only public API routes without a live Clerk session. See
+read-only public API routes without a live Firebase session. See
 `api.deps.require_tenant_via_api_key_or_jwt` for the auth dependency that
 accepts either credential type, and `api.services.api_keys` for generation
 and verification.
@@ -45,5 +45,5 @@ class ApiKey(Base, TimestampMixin):
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    # Clerk user_id of whoever created the key (audit trail).
+    # Firebase UID of whoever created the key (audit trail).
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)

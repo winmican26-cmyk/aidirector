@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useAuth, useUser } from "@clerk/nextjs";
+import type { IdTokenResult } from "firebase/auth";
+import { useFirebaseAuth } from "@/lib/firebase-auth";
 import {
   Badge,
   Button,
@@ -102,16 +103,37 @@ function Funnel({ events }: { events: AnalyticsEvent[] }) {
 }
 
 export default function BetaDashboardPage() {
-  const { isLoaded, isSignedIn, user } = useUser();
-  const { getToken } = useAuth();
+  const { loading: isLoading, user, getToken } = useFirebaseAuth();
+  const isLoaded = !isLoading;
+  const isSignedIn = Boolean(user);
   const [events, setEvents] = useState<AnalyticsEvent[]>(() => analytics.getEvents());
   const [dataSource, setDataSource] = useState<"first_party_backend" | "local_fallback">("local_fallback");
 
-  const isAdmin = Boolean(
-    user?.publicMetadata &&
-      (user.publicMetadata as { role?: string; isAdmin?: boolean }).role === "admin" ||
-      (user?.publicMetadata as { isAdmin?: boolean } | undefined)?.isAdmin === true,
-  );
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setIsAdmin(false);
+      return;
+    }
+    void user
+      .getIdTokenResult()
+      .then((result: IdTokenResult) => {
+        if (active) {
+          setIsAdmin(
+            result.claims.role === "admin" || result.claims.isAdmin === true,
+          );
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setIsAdmin(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!isLoaded || !isSignedIn || !isAdmin) return;

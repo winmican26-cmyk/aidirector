@@ -5,7 +5,7 @@ const authState = process.env.E2E_AUTH_STATE;
 const mediaPath = process.env.E2E_FOOTBALL_MEDIA ?? "E:\\Download Folder August 6 2026\\E2E Test\\Rosenborg v Man Utd _ Extended Highlights.mp4";
 
 test.describe("authenticated non-payment workflows", () => {
-  test.skip(!authState, "Set E2E_AUTH_STATE to a legitimate persisted Clerk browser state.");
+  test.skip(!authState, "Set E2E_AUTH_STATE to a legitimate persisted Firebase authenticated browser state.");
 
   test("upload screen exposes the complete creator workflow", async ({ page }) => {
     test.skip(!fs.existsSync(mediaPath), "Real football media is unavailable.");

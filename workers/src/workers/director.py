@@ -1,9 +1,8 @@
-"""Director Agent worker — wraps OmegaClips' claude_intelligence with strict schema.
+"""Director Agent worker — wraps OmegaClips' intelligence with strict schema.
 
-OmegaClips' `claude_intelligence.generate_segment_render_plan()` returns a dict.
-This worker validates that output against the AI Director `DirectorPlan` schema
-before persisting. The prompt is prompt-cached at the Anthropic API to drive
-cost down by ~80%.
+The main LLM orchestrator is DeepSeek by default (see
+``api.services.llm_orchestrator`` / ``ORCHESTRATOR_MODEL``); Claude remains
+available only when explicitly configured.
 """
 
 from __future__ import annotations
@@ -12,18 +11,20 @@ from workers.modal_app import app, intel_image, secrets
 
 
 @app.function(image=intel_image, secrets=secrets, timeout=300, memory=2048)
-def direct_render_plan(job_id: str, model: str = "claude-sonnet-4-6") -> dict:
+def direct_render_plan(job_id: str, model: str | None = None) -> dict:
     """Build a DirectorPlan via LLM for one job.
 
     Steps:
       1. Load scenes + candidates for job_id from Postgres.
       2. Build a concise prompt with scene descriptions.
-      3. Call Anthropic Messages API.
+      3. Call the main orchestrator LLM (DeepSeek by default).
       4. Parse + validate against `DirectorPlan` schema.
       5. Persist to `director_plans` table.
       6. Return the plan summary.
 
-    Falls back to deterministic builder if the LLM call fails.
+    ``model=None`` resolves to ``settings.orchestrator_model``
+    (DeepSeek by default). Falls back to deterministic builder if the
+    LLM call fails.
     """
     import json
     import uuid as _uuid
@@ -74,12 +75,13 @@ def direct_render_plan(job_id: str, model: str = "claude-sonnet-4-6") -> dict:
             from api.config import get_settings
 
             settings = get_settings()
-            if not settings.anthropic_api_key:
-                raise RuntimeError("ANTHROPIC_API_KEY not set")
 
-            import anthropic
+            from api.services.llm_orchestrator import (
+                orchestrator_chat,
+                orchestrator_model_name,
+            )
 
-            client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+            llm_model = orchestrator_model_name(settings, model)
 
             scene_summaries = "\n".join(
                 f"  - Scene {i}: kind={s.kind}, t_start={s.t_start:.1f}s, "
@@ -102,20 +104,12 @@ def direct_render_plan(job_id: str, model: str = "claude-sonnet-4-6") -> dict:
                 f"the top candidates to include in a highlight reel."
             )
 
-            message = client.messages.create(
-                model=model,
+            _text = orchestrator_chat(
+                settings,
+                [{"role": "user", "content": prompt}],
                 max_tokens=2048,
-                messages=[{"role": "user", "content": prompt}],
+                model=model,
             )
-
-            # Iterate over content blocks to handle both TextBlock and ThinkingBlock
-            _text = ""
-            for _block in message.content:
-                if hasattr(_block, "text"):
-                    _text = _block.text
-                    break
-            if not _text:
-                _text = message.content[0].text
             start = _text.find("{")
             end = _text.rfind("}") + 1
             llm_result = json.loads(_text[start:end]) if start >= 0 else {}
@@ -141,7 +135,7 @@ def direct_render_plan(job_id: str, model: str = "claude-sonnet-4-6") -> dict:
                     "job_id": job_id,
                     "status": "complete",
                     "plan_id": str(row.id),
-                    "model": model,
+                    "model": llm_model,
                     "source": "llm",
                 }
 
@@ -161,10 +155,20 @@ def direct_render_plan(job_id: str, model: str = "claude-sonnet-4-6") -> dict:
             )
             row = persist_director_plan(db, job=job, plan=plan)
             db.commit()
+            try:
+                from api.config import get_settings as _get_settings
+                from api.services.llm_orchestrator import (
+                    DEFAULT_ORCHESTRATOR_MODEL,
+                    orchestrator_model_name as _model_name,
+                )
+
+                model_name = _model_name(_get_settings(), model)
+            except Exception:
+                model_name = model or DEFAULT_ORCHESTRATOR_MODEL
             return {
                 "job_id": job_id,
                 "status": "complete",
                 "plan_id": str(row.id),
-                "model": "deterministic-builder/v1",
+                "model": model_name,
                 "source": "deterministic_fallback",
             }

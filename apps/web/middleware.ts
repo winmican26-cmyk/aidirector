@@ -1,15 +1,3 @@
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
-
-// All /app/* routes require an authenticated user.
-const isProtected = createRouteMatcher(["/app(.*)"]);
-
-export default clerkMiddleware(async (auth, req) => {
-  if (isProtected(req)) await auth.protect();
-});
-
-export const config = {
-  matcher: [
-    "/((?!_next|.*\\..*).*)",
-    "/(api|trpc)(.*)",
-  ],
-};
+import { NextResponse, type NextRequest } from "next/server";
+export function middleware(_request: NextRequest) { return NextResponse.next(); }
+export const config = { matcher: ["/((?!_next|.*\\..*).*)", "/(api|trpc)(.*)"] };

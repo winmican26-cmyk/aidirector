@@ -6,7 +6,7 @@ builder at `api.services.director_plan_builder` is the authority. The
 worker only:
   1. Loads inputs (candidate IDs + platform targets + job context)
   2. Calls the builder
-  3. Optionally calls the sandboxed Claude enrichment adapter
+  3. Optionally calls the sandboxed LLM enrichment adapter (DeepSeek orchestrator)
   4. Persists via the persistence service
 
 Entrypoints:
@@ -110,37 +110,39 @@ def build_director_plan(job_id: str, tenant_slug: str) -> dict:
             platform_targets=["youtube_shorts", "tiktok", "instagram_reels"],
         )
 
-        # Optionally enrich via Claude (disabled by default; enable via config)
+        # Optionally enrich via the main LLM orchestrator (DeepSeek by
+        # default; disabled by default — enable via FF_ENABLE_LLM_ENRICHMENT)
         from api.config import get_settings
+        from api.services.llm_orchestrator import (
+            is_orchestrator_configured,
+            orchestrator_chat,
+            orchestrator_model_name,
+        )
 
         settings = get_settings()
-        enrichment_enabled = getattr(settings, "llm_enrichment_enabled", False)
-        if enrichment_enabled and settings.anthropic_api_key:
-            import anthropic
-
-            client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+        enrichment_enabled = bool(
+            getattr(settings, "ff_enable_llm_enrichment", False)
+            or getattr(settings, "llm_enrichment_enabled", False)
+        )
+        if enrichment_enabled and is_orchestrator_configured(settings):
+            import json
 
             def _enricher(request: dict) -> dict:
-                msg = client.messages.create(
-                    model="claude-sonnet-4-6",
+                _text = orchestrator_chat(
+                    settings,
+                    [{"role": "user", "content": str(request)}],
                     max_tokens=2048,
-                    messages=[{"role": "user", "content": str(request)}],
                 )
-                import json
-
-                # Iterate over content blocks to handle both TextBlock and ThinkingBlock
-                _text = ""
-                for _block in msg.content:
-                    if hasattr(_block, "text"):
-                        _text = _block.text
-                        break
-                if not _text:
-                    _text = msg.content[0].text
                 start = _text.find("{")
                 end = _text.rfind("}") + 1
                 return json.loads(_text[start:end]) if start >= 0 else {}
 
-            plan = enrich_director_plan(plan, enabled=True, enricher_fn=_enricher)
+            plan = enrich_director_plan(
+                plan,
+                enabled=True,
+                enricher_fn=_enricher,
+                model=orchestrator_model_name(settings),
+            )
 
         # Persist the plan
         row = persist_director_plan(db, job=job, plan=plan)

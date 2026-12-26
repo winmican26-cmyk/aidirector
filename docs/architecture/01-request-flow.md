@@ -10,7 +10,7 @@
      │                │                │                │
      │ 1. Request     │                │                │
      │────────────────>                │                │
-     │                │ 2. Clerk JWT   │                │
+     │                │ 2. Firebase ID token   │                │
      │                │    validation  │                │
      │                │────────────────>                │
      │                │                │ 3. Route match │
@@ -38,7 +38,7 @@ Applied bottom-up (last added = first executed):
 
 ## Authentication
 
-All authenticated routes require a Clerk JWT in the `Authorization: Bearer` header:
+All authenticated routes require a Firebase ID token in the `Authorization: Bearer` header:
 
 ```python
 # FastAPI dependency
@@ -47,8 +47,8 @@ async def verify_tenant(
     db: AsyncSession = Depends(get_db),
 ) -> Tenant:
     # 1. Extract JWT from Authorization header
-    # 2. Verify RS256 signature via Clerk JWKS endpoint
-    # 3. Extract org_id from JWT claims
+    # 2. Verify RS256 signature via Firebase Secure Token JWKS
+    # 3. Extract Firebase UID and email from JWT claims
     # 4. Upsert Tenant row (first visit creates tenant)
     # 5. Return Tenant instance
 ```

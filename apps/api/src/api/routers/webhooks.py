@@ -1,129 +1,13 @@
-"""Webhook receivers — Clerk and Stripe.
-
-Both endpoints verify the request signature before touching the database.
-A 400 is returned on any signature failure so the provider retries with
-the correct secret rather than silently swallowing events.
-"""
+"""Stripe webhook receiver."""
 
 from __future__ import annotations
-
 import logging
-
 import stripe
 from stripe import SignatureVerificationError as _StripeSignatureVerificationError
 from fastapi import APIRouter, HTTPException, Request, status
-from sqlalchemy import select
-from svix.webhooks import Webhook, WebhookVerificationError
-
 from api.config import get_settings
-from api.db import get_db
-from api.models import User
-from api.services.tenancy import get_or_create_tenant_by_ids
-
 log = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
-
-
-# ── Clerk ─────────────────────────────────────────────────────────────────────
-
-
-@router.post("/clerk", status_code=status.HTTP_200_OK)
-async def clerk_webhook(request: Request) -> dict[str, str]:
-    """Verify Svix signature then process Clerk user/org lifecycle events."""
-    settings = get_settings()
-    secret = settings.clerk_webhook_secret
-    if not secret:
-        log.error("clerk_webhook: CLERK_WEBHOOK_SECRET not set — rejecting")
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Webhook secret not configured")
-
-    payload = await request.body()
-    headers = dict(request.headers)
-
-    try:
-        wh = Webhook(secret)
-        event = wh.verify(payload, headers)
-    except WebhookVerificationError as exc:
-        log.warning("clerk_webhook: signature verification failed — %s", exc)
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid webhook signature")
-
-    event_type: str = event.get("type", "")
-    data: dict = event.get("data", {})
-    log.info("clerk_webhook: received %s", event_type)
-
-    db_gen = get_db()
-    db = next(db_gen)
-    try:
-        if event_type in ("user.created", "user.updated"):
-            _upsert_user(db, data)
-        elif event_type == "user.deleted":
-            _soft_delete_user(db, data)
-        elif event_type in ("organization.created", "organization.updated"):
-            _upsert_org_tenant(db, data)
-        elif event_type == "organizationMembership.created":
-            _handle_org_membership(db, data)
-        db.commit()
-    except Exception:
-        db.rollback()
-        log.exception("clerk_webhook: db error handling %s", event_type)
-        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal error")
-    finally:
-        try:
-            next(db_gen)
-        except StopIteration:
-            pass
-
-    return {"received": "true"}
-
-
-def _upsert_user(db, data: dict) -> None:
-    clerk_user_id = data.get("id", "")
-    email = (data.get("email_addresses") or [{}])[0].get("email_address", "")
-    org_id = data.get("primary_organization_id") or clerk_user_id
-
-    tenant = get_or_create_tenant_by_ids(db, org_id=org_id, org_name=email.split("@")[0])
-
-    existing = db.execute(
-        select(User).where(User.clerk_user_id == clerk_user_id)
-    ).scalar_one_or_none()
-
-    if existing:
-        existing.email = email
-    else:
-        db.add(
-            User(
-                tenant_id=tenant.id,
-                clerk_user_id=clerk_user_id,
-                email=email,
-            )
-        )
-    log.info("clerk_webhook: upserted user %s", clerk_user_id)
-
-
-def _soft_delete_user(db, data: dict) -> None:
-    clerk_user_id = data.get("id", "")
-    user = db.execute(select(User).where(User.clerk_user_id == clerk_user_id)).scalar_one_or_none()
-    if user:
-        db.delete(user)
-        log.info("clerk_webhook: deleted user %s", clerk_user_id)
-
-
-def _upsert_org_tenant(db, data: dict) -> None:
-    org_id = data.get("id", "")
-    org_name = data.get("name", org_id)
-    get_or_create_tenant_by_ids(db, org_id=org_id, org_name=org_name)
-    log.info("clerk_webhook: upserted org tenant %s", org_id)
-
-
-def _handle_org_membership(db, data: dict) -> None:
-    org_id = data.get("organization", {}).get("id", "")
-    org_name = data.get("organization", {}).get("name", org_id)
-    if org_id:
-        get_or_create_tenant_by_ids(db, org_id=org_id, org_name=org_name)
-
-
-# ── Stripe ────────────────────────────────────────────────────────────────────
-
 
 @router.post("/stripe", status_code=status.HTTP_200_OK)
 async def stripe_webhook(request: Request) -> dict[str, str]:

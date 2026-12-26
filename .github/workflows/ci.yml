@@ -191,7 +191,10 @@ jobs:
         env:
           # Stub values so the build doesn't fail on missing env vars.
           NEXT_PUBLIC_API_URL: http://localhost:8000
-          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_ZW5kbGVzcy1wb2xsaXdvZy0wLmNsZXJrLmFjY291bnRzLmRldiQ
+          NEXT_PUBLIC_FIREBASE_API_KEY: test-firebase-api-key
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: test-project.firebaseapp.com
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: test-project
+          NEXT_PUBLIC_FIREBASE_APP_ID: 1:000000000000:web:0000000000000000000000
 
   # ─── Playwright smoke E2E ────────────────────────────────────────────────
   e2e-smoke:
@@ -225,7 +228,10 @@ jobs:
         run: pnpm exec playwright test e2e/smoke.spec.ts --project=chromium
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8000
-          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_ZW5kbGVzcy1wb2xsaXdvZy0wLmNsZXJrLmFjY291bnRzLmRldiQ
+          NEXT_PUBLIC_FIREBASE_API_KEY: test-firebase-api-key
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: test-project.firebaseapp.com
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: test-project
+          NEXT_PUBLIC_FIREBASE_APP_ID: 1:000000000000:web:0000000000000000000000
 
       - name: Upload traces on failure
         if: failure()
@@ -261,7 +267,10 @@ jobs:
         run: pnpm build
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8000
-          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_ZW5kbGVzcy1wb2xsaXdvZy0wLmNsZXJrLmFjY291bnRzLmRldiQ
+          NEXT_PUBLIC_FIREBASE_API_KEY: test-firebase-api-key
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: test-project.firebaseapp.com
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: test-project
+          NEXT_PUBLIC_FIREBASE_APP_ID: 1:000000000000:web:0000000000000000000000
 
       - name: Run Lighthouse CI
         # No continue-on-error: this must actually block regressions (per

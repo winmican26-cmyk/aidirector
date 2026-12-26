@@ -4,7 +4,7 @@
  * Runtime API client factory.
  *
  * Hooks call `useApi()` to get the `Endpoints` instance for the current
- * Clerk session + the runtime mode (`live` vs `fixtures`). They do NOT
+ * Firebase session + the runtime mode (`live` vs `fixtures`). They do NOT
  * call `new ApiClient()` themselves — that would leak the auth strategy
  * into every hook.
  *
@@ -21,7 +21,7 @@
  * banner. Production has the env var set, so the fallback path stays
  * dormant outside of local dev.
  */
-import { useAuth } from "@clerk/nextjs";
+import { useFirebaseAuth } from "@/lib/firebase-auth";
 import { useEffect, useMemo } from "react";
 import { ApiClient } from "./client";
 import { Endpoints } from "./endpoints";
@@ -46,7 +46,7 @@ export interface UseApi {
 }
 
 export function useApi(): UseApi {
-  const { getToken } = useAuth();
+  const { getToken } = useFirebaseAuth();
   const mode = getRuntimeMode();
   const baseUrl = getApiBaseUrl();
 

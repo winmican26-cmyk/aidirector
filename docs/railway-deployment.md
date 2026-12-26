@@ -1,35 +1,57 @@
 # Railway deployment checklist
 
 This document describes the service configuration without containing credentials.
-Create one Railway project with Railway PostgreSQL and Railway Redis, then add
-three services from this repository: Web, API, and Worker.
+Create one Railway project, then add three services from the repository root:
+Web, API, and Worker. The Railway configuration files previously referenced
+here are not present; set the Dockerfile paths and commands in each Railway
+service's Settings, or add current `railway.toml` files later.
 
 ## Services
 
 | Service | Source/configuration | Build | Start | Readiness |
 |---|---|---|---|---|
-| Web | `apps/web/railway.toml` | `pnpm --filter @aidirector/web build` | `pnpm --filter @aidirector/web start` | `GET /` |
-| API | `apps/api/railway.api.toml` | `apps/api/Dockerfile` | Docker default, using Railway `$PORT` | `GET /health`, `/health/db`, `/health/queue`, `/health/r2` |
-| Worker | `apps/api/railway.worker.toml` | `apps/api/Dockerfile` | `rq worker --url $REDIS_URL q:render-cpu q:cv q:llm q:export` | worker logs + Redis connectivity |
+| Web | Root directory `/`; Dockerfile `apps/web/Dockerfile` | Docker build; pass Firebase and API `NEXT_PUBLIC_*` variables at build time | Dockerfile default (`node server.js`) | `GET /` |
+| API | Root directory `/`; Dockerfile `apps/api/Dockerfile` | Docker build | Dockerfile default (uses Railway `$PORT`) | `GET /health` |
+| Worker | Root directory `/`; Dockerfile `apps/api/Dockerfile` | Docker build | `sh -c 'exec rq worker --url "$REDIS_URL" q:render-cpu q:cv q:llm q:export'` | Worker logs and Redis connectivity |
 
-Run the API migration once, before serving traffic:
+Set `RUN_MIGRATIONS=true` on the API service only. Its Docker entrypoint runs
+`alembic upgrade head` before starting the API. Leave it unset on the Worker so
+the two services do not race to migrate.
 
-```text
-alembic upgrade head
-```
+Do not assume the database is migrated. The API entrypoint runs Alembic before
+starting the server whenever `RUN_MIGRATIONS=true`; check the API deploy logs
+for `migrations complete` before judging its health check. Alembic only applies
+pending revisions on later restarts.
 
 The API and Worker must share the same Railway `DATABASE_URL` and `REDIS_URL`.
 The worker uses Linux RQ; the Windows `SimpleWorker` workaround is not used.
+Use Railway's variable-reference picker so the values resolve to the attached
+services instead of typing either database URL manually:
+
+```text
+DATABASE_URL=${{Postgres.DATABASE_URL}}
+REDIS_URL=${{Redis.REDIS_URL}}
+```
+
+`REDIS_URL` must resolve to a complete URL beginning with `redis://` or
+`rediss://`. The last Worker crash showed that it received a value without a
+Redis URL scheme.
 
 ## Variables
 
-Set these in Railway service variables. Never commit their values.
+Set these in Railway service variables. Railway passes declared Dockerfile
+`ARG` values into the image build, which is required for the web app's
+`NEXT_PUBLIC_*` values to be included in the Next.js bundle. Never commit
+credential values.
 
 ### PUBLIC
 
 | Variable | Required | Used by |
 |---|---|---|
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Yes | Web/Clerk browser SDK |
+| `NEXT_PUBLIC_FIREBASE_API_KEY` | Yes | Firebase web SDK |
+| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | Yes | Firebase web SDK |
+| `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | Yes | Firebase web SDK |
+| `NEXT_PUBLIC_FIREBASE_APP_ID` | Yes | Firebase web SDK |
 | `NEXT_PUBLIC_API_URL` | Yes | Web API client; deployed API URL |
 | `NEXT_PUBLIC_SENTRY_DSN` | Optional | Web error reporting |
 
@@ -40,14 +62,17 @@ Set these in Railway service variables. Never commit their values.
 | `DATABASE_URL` | Yes | API, Worker, Alembic |
 | `REDIS_URL` | Yes | API queue producer, Worker consumer |
 
-### CLERK
+### FIREBASE AUTHENTICATION
 
 | Variable | Required | Used by |
 |---|---|---|
-| `CLERK_PUBLISHABLE_KEY` | Yes | API configuration |
-| `CLERK_SECRET_KEY` | Yes | API token verification |
-| `CLERK_JWKS_URL` | Yes | API JWT verification |
-| `CLERK_WEBHOOK_SECRET` | Optional | Clerk webhook validation |
+| `FIREBASE_PROJECT_ID` | Yes | API Firebase ID-token verification |
+
+Use the Firebase project ID from Firebase Project settings. It must match
+`NEXT_PUBLIC_FIREBASE_PROJECT_ID` on Web. For `ALLOWED_ORIGINS`, use a JSON
+array such as `["https://web-production-xxxx.up.railway.app"]`. The API also
+accepts comma-separated origins, but JSON is clearer. Do not include the API
+URL there; CORS origins are browser page origins, usually just the Web domain.
 
 ### R2
 
@@ -82,22 +107,23 @@ non-billing staging deployment.
 | Variable | Required | Used by |
 |---|---|---|
 | `ENV=production` | Yes | API production behavior |
-| `ALLOWED_ORIGINS` | Yes | API CORS; include the Railway Web origin |
+| `ALLOWED_ORIGINS` | Yes | API CORS; JSON array containing the Railway Web origin |
+| `APP_BASE_URL` | Yes | API links and redirects; Railway Web origin |
 | `PROVENANCE_SIGNING_KEY_B64` | Required for signed artifacts | API/Worker provenance |
 | `PROVENANCE_KEY_ID` | Optional | Provenance key label |
 | `SENTRY_DSN` | Optional | API error reporting |
 | `LOGFIRE_TOKEN` | Optional | API structured logging |
 
-## Clerk and R2 operator actions
+## Firebase Authentication and R2 operator actions
 
 After Railway assigns the Web and API domains:
 
-1. Confirm the Clerk publishable and secret keys are from the same instance.
-2. Add the Railway Web origin to Clerk allowed origins.
-3. Add the Railway Web origin to Clerk redirect/origin settings as required by the selected sign-in flow.
-4. Register Clerk webhooks against the deployed API webhook route.
-5. Add the Railway Web origin to the R2 bucket CORS policy for `PUT` and `Content-Type`.
-6. Set `NEXT_PUBLIC_API_URL` to the deployed API URL and `ALLOWED_ORIGINS` to the deployed Web origin.
+1. Enable Google sign-in in Firebase Authentication.
+2. Add the exact Railway Web hostname (without `https://` or a path) to Firebase Authentication's authorized domains.
+3. Set the four Firebase `NEXT_PUBLIC_*` values on Web. Set `FIREBASE_PROJECT_ID` on API and Worker.
+4. Set API `ALLOWED_ORIGINS` to a JSON array with the Web origin and `APP_BASE_URL` to that same Web origin.
+5. Set Web `NEXT_PUBLIC_API_URL` to the API's HTTPS public URL.
+6. Add the Railway Web origin to the R2 bucket CORS policy for `PUT` and `Content-Type`.
 
 ## E2E
 

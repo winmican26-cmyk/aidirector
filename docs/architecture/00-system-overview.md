@@ -34,7 +34,7 @@
 | **Queue** | Redis 7 (Upstash in production, RQ workers) |
 | **Workers** | Modal (serverless GPU/CPU) |
 | **Storage** | Cloudflare R2 (S3-compatible, zero egress) |
-| **Auth** | Clerk (JWT RS256, multi-tenant) |
+| **Auth** | Firebase Authentication (ID token RS256 verification, tenant scoped) |
 | **Billing** | Stripe (metered, self-serve portal) |
 | **CI/CD** | GitHub Actions + Pulumi IaC |
 | **Observability** | Sentry + Prometheus + Logfire |

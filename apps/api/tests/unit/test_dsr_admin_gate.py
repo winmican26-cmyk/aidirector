@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from api.auth import ClerkClaims
+from api.auth import AuthClaims
 from api.deps import require_claims
 
 
@@ -20,7 +20,7 @@ def _client_as(role: str | None) -> TestClient:
     from api.main import create_app
 
     app = create_app()
-    app.dependency_overrides[require_claims] = lambda: ClerkClaims(
+    app.dependency_overrides[require_claims] = lambda: AuthClaims(
         user_id="user_1", tenant_id="tenant_1", email="a@b.com", role=role
     )
     return TestClient(app, raise_server_exceptions=False)

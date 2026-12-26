@@ -26,10 +26,28 @@ const REQUIREMENTS: EnvRequirement[] = [
     validate: (v) => v.startsWith("http://") || v.startsWith("https://"),
   },
   {
-    variable: "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
-    description: "Clerk authentication publishable key",
+    variable: "NEXT_PUBLIC_FIREBASE_API_KEY",
+    description: "Firebase web API key",
     required: true,
-    validate: (v) => v.startsWith("pk_"),
+    validate: (v) => v.length > 10,
+  },
+  {
+    variable: "NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN",
+    description: "Firebase Auth domain",
+    required: true,
+    validate: (v) => v.includes(".") && !/\s/.test(v),
+  },
+  {
+    variable: "NEXT_PUBLIC_FIREBASE_PROJECT_ID",
+    description: "Firebase project ID",
+    required: true,
+    validate: (v) => v.trim().length > 0 && !/\s/.test(v),
+  },
+  {
+    variable: "NEXT_PUBLIC_FIREBASE_APP_ID",
+    description: "Firebase web app ID",
+    required: true,
+    validate: (v) => v.includes(":") && v.trim().length > 5,
   },
 
   // ── Observability (optional) ───────────────────────────────────────

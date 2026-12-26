@@ -23,7 +23,6 @@ dependencies = [
     "logfire>=2.0",
     "modal>=0.73",
     "cryptography>=43.0",
-    "svix>=1.96.1",
     "slowapi>=0.1.10",
     "prometheus-fastapi-instrumentator>=7.0",
 ]
@@ -41,6 +40,7 @@ intel = [
     "pytesseract>=0.3",
     "pillow>=11.0",
     "anthropic>=0.42",
+    "openai>=1.0",
 ]
 
 [build-system]

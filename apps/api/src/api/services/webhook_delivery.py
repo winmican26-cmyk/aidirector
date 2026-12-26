@@ -1,6 +1,6 @@
 """Outbound webhook delivery — notify tenants when pipeline events fire.
 
-Distinct from `api.routers.webhooks` (inbound Clerk/Stripe signature
+Distinct from `api.routers.webhooks` (inbound Stripe signature
 verification). This is the *outbound* half: a tenant registers a
 `WebhookEndpoint` (see `api.models.webhooks`) with a URL and a list of
 subscribed event names, and pipeline code calls `deliver_webhook_event(...)`

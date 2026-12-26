@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
-from api.auth import ClerkClaims, verify_clerk_jwt
+from api.auth import AuthClaims, verify_firebase_token
 from api.config import get_settings
 from api.db import get_db
 from api.models import Tenant
@@ -16,25 +16,25 @@ from api.services.tenancy import get_or_create_tenant
 _API_KEY_PREFIXES = ("aid_live_", "aid_test_")
 
 
-def require_claims(authorization: Annotated[str | None, Header()] = None) -> ClerkClaims:
+def require_claims(authorization: Annotated[str | None, Header()] = None) -> AuthClaims:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing bearer token")
     token = authorization.split(" ", 1)[1]
-    return verify_clerk_jwt(token)
+    return verify_firebase_token(token)
 
 
-def require_tenant_id(claims: Annotated[ClerkClaims, Depends(require_claims)]) -> str:
+def require_tenant_id(claims: Annotated[AuthClaims, Depends(require_claims)]) -> str:
     return claims.tenant_id
 
 
 def require_tenant_row(
     db: Annotated[Session, Depends(get_db)],
-    claims: Annotated[ClerkClaims, Depends(require_claims)],
+    claims: Annotated[AuthClaims, Depends(require_claims)],
 ) -> Tenant:
     return get_or_create_tenant(db, claims)
 
 
-def require_admin(claims: Annotated[ClerkClaims, Depends(require_claims)]):
+def require_admin(claims: Annotated[AuthClaims, Depends(require_claims)]):
     if claims.role != "admin":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator access required")
     return claims
@@ -44,14 +44,14 @@ def require_tenant_via_api_key_or_jwt(
     db: Annotated[Session, Depends(get_db)],
     authorization: Annotated[str | None, Header()] = None,
 ) -> Tenant:
-    """Public-API auth: accepts EITHER a Clerk JWT (existing browser-session
+    """Public-API auth: accepts EITHER a Firebase ID token (existing browser-session
     flow) OR an API key, both passed the same way
     (`Authorization: Bearer <token>`) — distinguished by prefix.
 
     This is intentionally a *separate* dependency from `require_tenant_row`
     rather than a change to it: only routes that opt into API-key access
     (see api.routers.jobs) use this. Every other route keeps requiring a
-    Clerk JWT exactly as before, so this never weakens JWT-only routes.
+    Firebase ID token exactly as before, so this never weakens JWT-only routes.
     """
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing bearer token")
@@ -63,12 +63,12 @@ def require_tenant_via_api_key_or_jwt(
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or revoked API key")
         return tenant
 
-    claims = verify_clerk_jwt(token)
+    claims = verify_firebase_token(token)
     return get_or_create_tenant(db, claims)
 
 
 def require_metrics_access(authorization: Annotated[str | None, Header()] = None) -> None:
-    """Gate for /metrics — Prometheus scrapers don't carry a Clerk JWT, so
+    """Gate for /metrics — Prometheus scrapers don't carry a Firebase ID token, so
     this is a separate shared-secret check, not `require_admin`.
 
     In development/staging, metrics stay open (convenient for local
@@ -97,6 +97,6 @@ def require_metrics_access(authorization: Annotated[str | None, Header()] = None
 DbSession = Annotated[Session, Depends(get_db)]
 Tenant_ = Annotated[str, Depends(require_tenant_id)]
 TenantRow = Annotated[Tenant, Depends(require_tenant_row)]
-Claims = Annotated[ClerkClaims, Depends(require_claims)]
-AdminClaims = Annotated[ClerkClaims, Depends(require_admin)]
+Claims = Annotated[AuthClaims, Depends(require_claims)]
+AdminClaims = Annotated[AuthClaims, Depends(require_admin)]
 TenantRowViaApiKeyOrJwt = Annotated[Tenant, Depends(require_tenant_via_api_key_or_jwt)]

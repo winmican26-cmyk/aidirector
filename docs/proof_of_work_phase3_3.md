@@ -182,7 +182,7 @@ A comprehensive security checklist was created covering 10 categories:
 - API client dispatches custom DOM events for rate limit (429) and billing limit (402)
 - Error boundaries at 3 levels: page-level, root layout, global
 - Sentry error tracking with source maps (frontend + backend)
-- Clerk JWT RS256 verification for all protected routes
+- Firebase ID token RS256 verification for all protected routes
 
 ---
 

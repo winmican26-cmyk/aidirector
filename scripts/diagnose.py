@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Operator diagnostic script - one-shot health summary of every external
 dependency AI Director relies on: Postgres, Redis (+ queue depths), R2,
-Modal, Stripe, Anthropic, Clerk, and FFmpeg.
+Modal, Stripe, Anthropic, Firebase, and FFmpeg.
 
 This does NOT proxy through the running API (the API itself may be the
 thing that's down) - it connects to each dependency directly, the same
@@ -18,7 +18,7 @@ Exit code:
     0  - all CRITICAL checks (Postgres, Redis, FFmpeg) passed
     1  - at least one CRITICAL check failed
 
-Everything else (R2, Modal, Stripe, Anthropic, Clerk, queue depths) is
+Everything else (R2, Modal, Stripe, Anthropic, Firebase, queue depths) is
 informational: PASS/FAIL/SKIP is printed but does not affect the exit code,
 since a solo deployment may legitimately run without all of them configured
 (e.g. local dev with no R2 creds, or with Anthropic enrichment disabled).
@@ -27,7 +27,7 @@ Known limitations (by design, see task spec):
   - Modal is a presence-check only (MODAL_TOKEN_ID / MODAL_TOKEN_SECRET set)
     - no live call to the Modal API. A real check would require standing up
     a Modal client session, which is heavier than this script should do.
-  - Anthropic and Clerk are presence-checks only (no network call), to
+  - Anthropic and Firebase are presence-checks only (no network call), to
     avoid burning API quota / hitting rate limits on every diagnostic run.
   - Stripe *does* make one cheap live call (Customer.list(limit=1)),
     mirroring apps/api/src/api/routers/health.py's `_check_stripe()`.
@@ -268,13 +268,14 @@ def check_anthropic(settings) -> tuple[str, str]:
     return "SKIP", "ANTHROPIC_API_KEY not set - Director Agent enrichment unavailable, deterministic fallback used"
 
 
-def check_clerk(settings) -> tuple[str, str]:
-    secret = _cfg(settings, "clerk_secret_key", "CLERK_SECRET_KEY")
-    pub = _cfg(settings, "clerk_publishable_key", "CLERK_PUBLISHABLE_KEY")
-    missing = [n for n, v in (("CLERK_SECRET_KEY", secret), ("CLERK_PUBLISHABLE_KEY", pub)) if not v]
-    if not missing:
-        return "PASS", "CLERK_SECRET_KEY / CLERK_PUBLISHABLE_KEY present (presence-check only - no live API call made)"
-    return "FAIL", f"missing: {', '.join(missing)} - all authenticated endpoints will 401"
+def check_firebase(settings) -> tuple[str, str]:
+    project_id = _cfg(settings, "firebase_project_id", "FIREBASE_PROJECT_ID")
+    api_key = _cfg(settings, "next_public_firebase_api_key", "NEXT_PUBLIC_FIREBASE_API_KEY")
+    if not project_id:
+        return "FAIL", "missing: FIREBASE_PROJECT_ID - all authenticated endpoints will 401"
+    if api_key:
+        return "PASS", f"FIREBASE_PROJECT_ID ({project_id}) and NEXT_PUBLIC_FIREBASE_API_KEY present (presence-check only - no live API call made)"
+    return "PASS", f"FIREBASE_PROJECT_ID ({project_id}) present (presence-check only - NEXT_PUBLIC_FIREBASE_API_KEY not set)"
 
 
 def check_ffmpeg() -> tuple[str, str]:
@@ -324,7 +325,7 @@ def main() -> int:
         _run("Modal", False, lambda: check_modal()),
         _run("Stripe", False, lambda: check_stripe()),
         _run("Anthropic", False, lambda: check_anthropic(settings)),
-        _run("Clerk", False, lambda: check_clerk(settings)),
+        _run("Firebase", False, lambda: check_firebase(settings)),
         _run("FFmpeg", True, lambda: check_ffmpeg()),
     ]
 

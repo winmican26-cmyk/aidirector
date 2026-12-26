@@ -177,7 +177,7 @@ def create_app() -> FastAPI:
     # Middleware — applied bottom-up (last added = outermost)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.allowed_origins,
+        allow_origins=settings.cors_allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Idempotency-Key"],
@@ -196,7 +196,7 @@ def create_app() -> FastAPI:
 
     # Prometheus metrics (exposed at /metrics). Open in dev/staging; in
     # production requires METRICS_TOKEN (see api.deps.require_metrics_access
-    # — Prometheus scrapers can't carry a Clerk JWT, so this is a separate
+    # — Prometheus scrapers can't carry a Firebase ID token, so this is a separate
     # shared-secret check, not user auth).
     Instrumentator().instrument(app).expose(
         app, dependencies=[Depends(require_metrics_access)]

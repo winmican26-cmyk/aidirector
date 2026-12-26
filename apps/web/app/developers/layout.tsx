@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { OfflineBanner } from "@/components/error-handling/OfflineBanner";
+import { RequireFirebaseAuth } from "@/lib/firebase-auth";
 
 /**
  * Developer portal shell. Sibling to /app/* rather than nested under it
@@ -10,15 +11,15 @@ import { OfflineBanner } from "@/components/error-handling/OfflineBanner";
  * NAV_BOTTOM entry.
  *
  * Dynamic for the same reason as /app: it reads live tenant state and
- * uses Clerk's <UserButton>, which can't be statically prerendered.
+ * uses the auth account button, which can't be statically prerendered.
  */
 export const dynamic = "force-dynamic";
 
 export default function DevelopersLayout({ children }: { children: React.ReactNode }) {
   return (
-    <>
+    <RequireFirebaseAuth>
       <OfflineBanner />
       <AppShell>{children}</AppShell>
-    </>
+    </RequireFirebaseAuth>
   );
 }

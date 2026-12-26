@@ -6,7 +6,7 @@
 
 ## Executive Summary
 
-The codebase has an excellent foundation: strong schema design, real auth (Clerk JWT), 
+The codebase has an excellent foundation: strong schema design, real auth (Firebase ID token),
 solid CI, legal pages, and a cinematic UI. What's missing is the *live* layer — 
 R2 wiring, webhook security, billing, export URLs, real worker dispatch, and 
 4 frontend pages still showing fixture data. This plan closes every gap in 
@@ -19,7 +19,7 @@ and hardens the system for production deployment.
 
 | Layer | Real | Stubbed / TODO |
 |-------|------|----------------|
-| Auth (Clerk JWT + middleware) | ✅ | — |
+| Auth (Firebase ID token + middleware) | ✅ | — |
 | DB models + Alembic (0001→0006) | ✅ | — |
 | Jobs router + RQ dispatch | ✅ | — |
 | Director plans router | ✅ | — |

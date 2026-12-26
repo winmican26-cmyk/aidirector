@@ -1,4 +1,5 @@
 from functools import lru_cache
+import json
 from pathlib import Path
 from typing import Literal
 
@@ -30,10 +31,7 @@ class Settings(BaseSettings):
     r2_public_base_url: str = ""
     app_base_url: str = "http://localhost:3000"
 
-    clerk_publishable_key: str = ""
-    clerk_secret_key: str = ""
-    clerk_webhook_secret: str = ""
-    clerk_jwks_url: str = ""
+    firebase_project_id: str = ""
 
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
@@ -43,20 +41,38 @@ class Settings(BaseSettings):
     stripe_price_pro: str = ""
     stripe_price_studio: str = ""
 
-    # pydantic-settings parses list fields from env as JSON, e.g.:
-    #   ALLOWED_ORIGINS=["https://app.example.com","https://example.vercel.app"]
-    # A bare comma-separated string ("a.com,b.com") raises a SettingsError at
-    # startup — the whole app fails to boot, not just CORS.
-    allowed_origins: list[str] = ["http://localhost:3000"]
+    # Keep this as a scalar so settings sources never JSON-decode it before
+    # we can normalize both Railway's common comma-separated input and a JSON
+    # array. A malformed value here used to prevent API and worker startup.
+    allowed_origins: str = "http://localhost:3000"
 
+    @property
+    def cors_allowed_origins(self) -> list[str]:
+        raw = self.allowed_origins.strip()
+        if not raw:
+            return []
+        if raw.startswith("["):
+            parsed = json.loads(raw)
+            if not isinstance(parsed, list) or not all(isinstance(item, str) for item in parsed):
+                raise ValueError("ALLOWED_ORIGINS must be a JSON array of URL strings")
+            return [origin.strip() for origin in parsed if origin.strip()]
+        return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+    # Main LLM orchestrator (Director Agent + enrichment). DeepSeek by
+    # default: "deepseek-chat"/"deepseek-reasoner" use the direct DeepSeek
+    # API (DEEPSEEK_API_KEY); a "deepseek/..." id uses OpenRouter
+    # (OPENROUTER_API_KEY). A "claude-..." id keeps the legacy Anthropic path.
+    orchestrator_model: str = "deepseek-chat"
     anthropic_api_key: str = ""
+    deepseek_api_key: str = ""
     deepgram_api_key: str = ""
+    openrouter_api_key: str = ""
 
     sentry_dsn: str = ""
     logfire_token: str = ""
 
     # Shared secret for scraping /metrics in production (Prometheus scrape
-    # config, not a user — Clerk JWTs don't apply here). See api.deps
+    # config, not a user — Firebase ID tokens do not apply here). See api.deps
     # .require_metrics_access. Optional in dev/staging.
     metrics_token: str = ""
 

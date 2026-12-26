@@ -43,9 +43,11 @@ export function createVercelResources(config: pulumi.Config): VercelResources {
   // them "sensitive" (write-only, unreadable afterwards) would be actively
   // wrong — only genuine server-side secrets are sensitive.
   const envVars: { key: string; value: string; target: string[]; sensitive: boolean }[] = [
-    { key: "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", value: process.env.CLERK_PUBLISHABLE_KEY || "", target: ["production", "preview"], sensitive: false },
-    { key: "CLERK_SECRET_KEY", value: process.env.CLERK_SECRET_KEY || "", target: ["production", "preview"], sensitive: true },
     { key: "NEXT_PUBLIC_API_URL", value: process.env.API_BASE_URL || "https://api.aidirector.io", target: ["production"], sensitive: false },
+    { key: "NEXT_PUBLIC_FIREBASE_API_KEY", value: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "", target: ["production", "preview"], sensitive: false },
+    { key: "NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN", value: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "", target: ["production", "preview"], sensitive: false },
+    { key: "NEXT_PUBLIC_FIREBASE_PROJECT_ID", value: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "", target: ["production", "preview"], sensitive: false },
+    { key: "NEXT_PUBLIC_FIREBASE_APP_ID", value: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "", target: ["production", "preview"], sensitive: false },
     { key: "NEXT_PUBLIC_SENTRY_DSN", value: process.env.NEXT_PUBLIC_SENTRY_DSN || "", target: ["production", "preview"], sensitive: false },
     { key: "SENTRY_ORG", value: process.env.SENTRY_ORG || "", target: ["production"], sensitive: false },
     { key: "SENTRY_PROJECT", value: process.env.SENTRY_PROJECT || "", target: ["production"], sensitive: false },

@@ -9,7 +9,7 @@
 | Styling | Tailwind CSS 4.x |
 | State | Zustand 5.x |
 | Data Fetching | TanStack React Query 5.x |
-| Auth | Clerk |
+| Auth | Firebase Authentication (Google sign-in) |
 | Icons | Lucide (via AppIcon wrapper) |
 | Animations | Framer Motion 11.x |
 | Monitoring | Sentry |
@@ -27,7 +27,7 @@ apps/web/
 │   │   ├── jobs/             # Pipeline jobs
 │   │   ├── director/         # Director review
 │   │   └── ...
-│   ├── layout.tsx            # Root layout (Clerk, Sentry, Toaster)
+│   ├── layout.tsx            # Root layout (Firebase Auth, Sentry, Toaster)
 │   └── page.tsx              # Marketing landing page
 ├── components/               # Shared UI components
 │   ├── brand/                # Logo, branding

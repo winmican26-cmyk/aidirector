@@ -38,7 +38,7 @@ The admin summary aggregates events across tenants and users, reports unique use
 
 ## 5. Admin authorization
 
-Clerk JWT claims now carry a role extracted from the role or metadata claims. The admin analytics endpoint requires `role == "admin"` server-side and returns 403 otherwise. The dashboard’s existing client-side metadata guard remains as a UI guard, not the API security boundary.
+Firebase ID token claims now carry a role extracted from the role or metadata claims. The admin analytics endpoint requires `role == "admin"` server-side and returns 403 otherwise. The dashboard’s existing client-side metadata guard remains as a UI guard, not the API security boundary.
 
 ## 6. Browser verification
 

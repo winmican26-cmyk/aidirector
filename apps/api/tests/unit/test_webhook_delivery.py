@@ -272,7 +272,7 @@ class TestDeliverWebhookEventDelivery:
 # --- router: tenant scoping ------------------------------------------------------
 
 def _build_client(engine, tenant_id: str):
-    from api.auth import ClerkClaims
+    from api.auth import AuthClaims
     from api.deps import require_claims
     from api.db import get_db
     from api.main import create_app
@@ -287,7 +287,7 @@ def _build_client(engine, tenant_id: str):
             db.close()
 
     app = create_app()
-    app.dependency_overrides[require_claims] = lambda: ClerkClaims(
+    app.dependency_overrides[require_claims] = lambda: AuthClaims(
         user_id="user_1", tenant_id=tenant_id, email="a@b.com", role="member"
     )
     app.dependency_overrides[get_db] = _override_get_db

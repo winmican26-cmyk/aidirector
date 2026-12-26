@@ -1,6 +1,6 @@
 """Webhook Endpoints router — tenant-managed outbound webhook registrations.
 
-Distinct from `api.routers.webhooks` (inbound Clerk/Stripe signature
+Distinct from `api.routers.webhooks` (inbound Stripe signature
 verification). This router lets a tenant register a URL to receive
 outbound pipeline notifications (job.completed, job.failed,
 export.created, ...) — delivery itself is handled by

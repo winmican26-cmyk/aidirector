@@ -91,9 +91,7 @@ class TestStartupCheck:
         settings = MagicMock()
         settings.database_url = ""
         settings.redis_url = "redis://localhost"
-        settings.clerk_secret_key = "sk_test_x"
-        settings.clerk_publishable_key = "pk_test_x"
-        settings.clerk_webhook_secret = "whsec_x"
+        settings.firebase_project_id = "aidirector-5ea19"
         # warn-only fields
         for attr in ("r2_account_id", "r2_access_key_id", "r2_secret_access_key",
                      "r2_bucket", "stripe_secret_key", "stripe_webhook_secret",
@@ -112,9 +110,7 @@ class TestStartupCheck:
         settings = MagicMock()
         settings.database_url = "postgresql://x"
         settings.redis_url = ""
-        settings.clerk_secret_key = "sk_test_x"
-        settings.clerk_publishable_key = "pk_test_x"
-        settings.clerk_webhook_secret = "whsec_x"
+        settings.firebase_project_id = "aidirector-5ea19"
         for attr in ("r2_account_id", "r2_access_key_id", "r2_secret_access_key",
                      "r2_bucket", "stripe_secret_key", "stripe_webhook_secret",
                      "anthropic_api_key", "provenance_signing_key_b64",
@@ -132,9 +128,7 @@ class TestStartupCheck:
         settings = MagicMock()
         settings.database_url = "postgresql://x"
         settings.redis_url = "redis://x"
-        settings.clerk_secret_key = "sk_test_x"
-        settings.clerk_publishable_key = "pk_test_x"
-        settings.clerk_webhook_secret = "whsec_x"
+        settings.firebase_project_id = "aidirector-5ea19"
         for attr in ("r2_account_id", "r2_access_key_id", "r2_secret_access_key",
                      "r2_bucket", "stripe_secret_key", "stripe_webhook_secret",
                      "anthropic_api_key", "provenance_signing_key_b64",
@@ -152,9 +146,7 @@ class TestStartupCheck:
         settings = MagicMock()
         settings.database_url = "postgresql://x"
         settings.redis_url = "redis://x"
-        settings.clerk_secret_key = "sk_test_x"
-        settings.clerk_publishable_key = "pk_test_x"
-        settings.clerk_webhook_secret = "whsec_x"
+        settings.firebase_project_id = "aidirector-5ea19"
         # All optional fields empty
         for attr in ("r2_account_id", "r2_access_key_id", "r2_secret_access_key",
                      "r2_bucket", "stripe_secret_key", "stripe_webhook_secret",
@@ -167,3 +159,21 @@ class TestStartupCheck:
 
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) > 0, "Expected warnings for missing optional vars"
+
+    def test_raises_on_missing_firebase_project_id(self, monkeypatch):
+        from unittest.mock import MagicMock
+        from api.startup_check import check_env
+
+        settings = MagicMock()
+        settings.database_url = "postgresql://x"
+        settings.redis_url = "redis://x"
+        settings.firebase_project_id = ""
+        for attr in ("r2_account_id", "r2_access_key_id", "r2_secret_access_key",
+                     "r2_bucket", "stripe_secret_key", "stripe_webhook_secret",
+                     "deepseek_api_key", "deepgram_api_key", "provenance_signing_key_b64",
+                     "sentry_dsn", "logfire_token", "metrics_token"):
+            setattr(settings, attr, "")
+
+        import pytest
+        with pytest.raises(RuntimeError, match="FIREBASE_PROJECT_ID"):
+            check_env(settings)

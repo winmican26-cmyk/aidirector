@@ -1,7 +1,8 @@
-"""Optional Claude enrichment layer for DirectorPlan.
+"""Optional LLM enrichment layer for DirectorPlan.
 
 **Sandboxed.** The deterministic builder owns shape, timestamps, variants,
-aspect ratios, and pipeline compatibility. Claude is only allowed to rewrite
+aspect ratios, and pipeline compatibility. The LLM (DeepSeek orchestrator
+by default — see `api.services.llm_orchestrator`) is only allowed to rewrite
 a small set of *content* fields per candidate. Any suggestion that fails
 schema validation, names an unsupported enum value, or tries to modify a
 protected field is dropped silently — the original deterministic value
@@ -14,8 +15,8 @@ dependency.
 
 When enabled, the caller is responsible for providing an `enricher_fn` that
 maps a small request dict → a small response dict. That allows the
-Anthropic client / model / API key / prompt caching to live entirely in the
-calling code; the adapter has no Anthropic dependency itself.
+client / model / API key to live entirely in the calling code (via
+`api.services.llm_orchestrator`); the adapter itself has no LLM dependency.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from api.schemas.director_plan import (
     SelectedCandidate,
 )
 
-# Fields Claude may suggest values for. Anything else in its response is
+# Fields the LLM may suggest values for. Anything else in its response is
 # ignored. This list is intentionally tiny.
 WHITELISTED_FIELDS = frozenset(
     {
@@ -58,7 +59,8 @@ MAX_REASON_LENGTH = 280
 EnricherFn = Callable[[dict], dict]
 """(request_payload_dict) -> response_payload_dict.
 
-Caller is responsible for wrapping the actual Anthropic call. The adapter
+Caller is responsible for wrapping the actual LLM call (e.g. via
+`api.services.llm_orchestrator.orchestrator_chat`). The adapter
 hands the enricher a constrained request describing each candidate, and
 expects back a dict keyed by `candidate_id` with optional whitelisted
 field suggestions.
@@ -70,7 +72,7 @@ def enrich_director_plan(
     *,
     enabled: bool = False,
     enricher_fn: EnricherFn | None = None,
-    model: str = "claude-sonnet-4-6",
+    model: str = "deepseek-chat",
     few_shot_examples: list[dict] | None = None,
 ) -> DirectorPlan:
     """Apply optional, sandboxed enrichment to a deterministic DirectorPlan.

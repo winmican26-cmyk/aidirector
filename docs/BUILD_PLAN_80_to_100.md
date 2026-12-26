@@ -88,7 +88,7 @@ If > 3x, you are paying for process, not value. The codebase already has example
 
 | Layer | What works |
 |---|---|
-| **Auth** | Clerk JWT RS256 verification, org-scoped tenant isolation, FastAPI DI dependency pattern |
+| **Auth** | Firebase ID token RS256 verification, org-scoped tenant isolation, FastAPI DI dependency pattern |
 | **Data** | 7 clean Alembic migrations, SQLAlchemy models with indexes/foreign keys/JSON columns, pool_pre_ping, pool_size=10 |
 | **API core** | 13 routers, request ID middleware, security headers, CORS hardened, rate limiting, startup env validation |
 | **Health** | `/health`, `/health/db` (SELECT 1), `/health/queue` (Redis depth) |
@@ -555,7 +555,7 @@ A content creator discovers AI Director. They land on the cinematic homepage, se
 
 | Component | What runs it |
 |---|---|
-| **API** | 2 Docker containers behind nginx reverse proxy (or Railway/Fly.io) |
+| **API** | 2 Docker containers behind nginx reverse proxy (or Vercel serverless) |
 | **Database** | Neon Postgres (serverless, branching for staging) |
 | **Queue** | Upstash Redis (serverless, TLS) |
 | **Workers** | Modal (GPU for CV, CPU for render) |

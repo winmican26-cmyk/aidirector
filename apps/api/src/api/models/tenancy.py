@@ -33,7 +33,7 @@ class User(Base, TimestampMixin):
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
     )
-    clerk_user_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    firebase_uid: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     email: Mapped[str] = mapped_column(String(320), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="member")
     last_seen_at: Mapped[datetime | None] = mapped_column(nullable=True)

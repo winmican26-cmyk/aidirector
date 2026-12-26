@@ -1,6 +1,6 @@
 "use client";
 
-import { UserButton } from "@clerk/nextjs";
+import { FirebaseUserButton } from "@/lib/firebase-auth";
 import { Badge } from "@/design-system/Badge";
 import { MobileNav } from "./MobileNav";
 
@@ -29,13 +29,7 @@ export function TopBar({ title, subtitle, trailing }: TopBarProps) {
 
       <div className="flex items-center gap-3">
         {trailing}
-        <UserButton
-          appearance={{
-            elements: {
-              avatarBox: "h-9 w-9 ring-1 ring-[color:var(--color-border-soft)]",
-            },
-          }}
-        />
+        <FirebaseUserButton />
       </div>
     </div>
   );

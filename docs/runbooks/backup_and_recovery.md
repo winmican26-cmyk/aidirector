@@ -216,7 +216,7 @@ docker load -i backups/images/api-latest.tar
 **Steps:**
 1. **Isolate:** Rotate all secrets immediately
    ```bash
-   # Rotate Clerk keys
+   # Review Firebase authorized domains and rotate any exposed Firebase web API key if required
    # Rotate Stripe keys
    # Rotate R2 keys
    # Rotate Database credentials

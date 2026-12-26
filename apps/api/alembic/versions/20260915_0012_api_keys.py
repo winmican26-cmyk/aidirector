@@ -6,7 +6,7 @@ Create Date: 2026-09-15
 
 Public API key system: tenants mint API keys from the developer portal to
 authenticate external tooling (CI, scripts) against read-only public API
-routes without a live Clerk browser session. Only the SHA-256 hash of the
+routes without a live Firebase browser session. Only the SHA-256 hash of the
 key is stored — see api.services.api_keys.
 """
 from __future__ import annotations

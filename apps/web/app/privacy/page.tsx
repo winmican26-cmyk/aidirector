@@ -121,7 +121,7 @@ export default function PrivacyPage() {
                 <tr>
                   <td>Account data</td>
                   <td>Name, email address, profile picture</td>
-                  <td>Clerk authentication provider (you provide)</td>
+                  <td>Firebase Authentication (Google sign-in)</td>
                 </tr>
                 <tr>
                   <td>Billing data</td>
@@ -177,7 +177,7 @@ export default function PrivacyPage() {
           <Section title="5. Data Sharing and Sub-processors">
             <p>We share personal data with the following sub-processors under data processing agreements:</p>
             <ul>
-              <li><strong>Clerk</strong> — identity and authentication (US, SCCs apply).</li>
+              <li><strong>Google Firebase Authentication</strong> — identity and authentication.</li>
               <li><strong>Stripe</strong> — payment processing (US, SCCs apply).</li>
               <li><strong>Neon</strong> — managed Postgres database (EU/US, SCCs apply).</li>
               <li><strong>Upstash</strong> — Redis job queue (EU/US, SCCs apply).</li>
@@ -235,7 +235,7 @@ export default function PrivacyPage() {
               We use the following cookies and similar technologies:
             </p>
             <ul>
-              <li><strong>Strictly necessary cookies</strong> — Clerk session token, CSRF protection. Cannot be disabled.</li>
+              <li><strong>Strictly necessary cookies</strong> — Firebase Authentication session token, CSRF protection. Cannot be disabled.</li>
               <li><strong>Functional cookies</strong> — Your theme and UI preferences. Disabled on request.</li>
               <li><strong>Analytics (optional)</strong> — Aggregated usage metrics. We do not use Google Analytics. No third-party ad tracking.</li>
             </ul>

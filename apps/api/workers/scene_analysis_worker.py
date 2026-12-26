@@ -103,11 +103,17 @@ def run_analysis(payload: dict) -> dict:
 
             # 2. Persist a DirectorPlan row so the render worker can read it
             selected = director_plan.get("selected_clips", candidates[:6])
+            try:
+                from api.services.llm_orchestrator import orchestrator_model_name
+
+                _llm_model = orchestrator_model_name(settings)
+            except Exception:
+                _llm_model = "deepseek-chat"
             plan_entry = DirectorPlanModel(
                 id=_uuid.uuid4(),
                 job_id=job.id,
                 tenant_id=job.tenant_id,
-                model="claude-sonnet-4-6",
+                model=_llm_model,
                 prompt_version="v1",
                 plan_json={
                     "version": "1",
@@ -379,7 +385,7 @@ def _run_director_agent(
     content_type: str = "football",
     tenant_id: str | None = None,
 ) -> dict:
-    """Call Anthropic to build a DirectorPlan from ranked candidates.
+    """Call the main LLM orchestrator (DeepSeek by default) to build a DirectorPlan.
 
     Falls back to deterministic top-6 by score when the LLM is unavailable.
 
@@ -392,13 +398,12 @@ def _run_director_agent(
     try:
         import json
 
-        import anthropic
+        from api.services.llm_orchestrator import is_orchestrator_configured, orchestrator_chat
 
         settings = get_settings()
-        if not settings.anthropic_api_key:
-            raise RuntimeError("ANTHROPIC_API_KEY not set")
+        if not is_orchestrator_configured(settings):
+            raise RuntimeError("LLM orchestrator not configured (set DEEPSEEK_API_KEY)")
 
-        client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
         prompt_subject = "conversation video director" if content_type == "podcast" else "sports video director"
         prompt = (
             f"You are an expert {prompt_subject}. "
@@ -426,20 +431,7 @@ def _run_director_agent(
                 log.warning("director_agent: few-shot lookup failed for tenant=%s: %s", tenant_id, fs_exc)
         messages.append({"role": "user", "content": prompt})
 
-        message = client.messages.create(
-            model="claude-sonnet-4-6",
-            max_tokens=1024,
-            messages=messages,
-        )
-
-        # Iterate over content blocks to handle both TextBlock and ThinkingBlock
-        _text = ""
-        for _block in message.content:
-            if hasattr(_block, "text"):
-                _text = _block.text
-                break
-        if not _text:
-            _text = message.content[0].text
+        _text = orchestrator_chat(settings, messages, max_tokens=1024)
         start = _text.find("{")
         end = _text.rfind("}") + 1
         plan = json.loads(_text[start:end]) if start >= 0 else {}

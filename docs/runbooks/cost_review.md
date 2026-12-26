@@ -50,7 +50,7 @@ Anything flagged >3x gets one line in the "Actions" section below — not a rede
 
 ## 3. Monthly checklist
 
-- [ ] `scripts/diagnose.py` run — all critical checks (Postgres, Redis, FFmpeg) pass, R2/Modal/Stripe/Anthropic/Clerk configured as expected
+- [ ] `scripts/diagnose.py` run — all critical checks (Postgres, Redis, FFmpeg) pass, R2/Modal/Stripe/Anthropic/Firebase configured as expected
 - [ ] Modal GPU-seconds pulled and compared to render/export volume for the month
 - [ ] R2 storage growth checked against active tenant count and retention policy
 - [ ] Neon compute hours checked for spikes outside known deploy/migration windows

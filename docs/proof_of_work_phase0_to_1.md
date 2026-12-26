@@ -198,7 +198,7 @@ Each row has tenant_id, user_id, upload_id, job_id, event_type, quantity, unit, 
 
 ## §6 — Upload → Job → Director-Plan API contracts
 
-**CLAIM:** Routes exist for the full MVP loop, with Clerk JWT-gated tenant scoping. Tenant rows are auto-created on first call (`get_or_create_tenant`). Every meaningful action writes a usage event.
+**CLAIM:** Routes exist for the full MVP loop, with Firebase ID token-gated tenant scoping. Tenant rows are auto-created on first call (`get_or_create_tenant`). Every meaningful action writes a usage event.
 
 **FILES CHANGED:**
 - `apps/api/src/api/services/tenancy.py` — `get_or_create_tenant(db, claims)`

@@ -15,10 +15,10 @@ pnpm install
 pnpm exec playwright install chromium
 ```
 
-Create a legitimate authenticated Playwright state through the normal Clerk flow. Do not commit the state file or credentials. Save it outside Git and point the test at it:
+Create a legitimate authenticated Playwright state through the normal Firebase Google sign-in flow. Do not commit the state file or credentials. Save it outside Git and point the test at it:
 
 ```powershell
-$env:E2E_AUTH_STATE='C:\secure\aidirector\clerk-auth.json'
+$env:E2E_AUTH_STATE='C:\secure\aidirector\firebase-auth.json'
 $env:E2E_FOOTBALL_MEDIA='C:\Users\mican\Downloads\E2E Test\Rosenborg v Man Utd _ Extended Highlights.mp4'
 pnpm --filter @aidirector/web e2e -- e2e/football-real.spec.ts --project=chromium
 ```
@@ -27,7 +27,7 @@ The test attaches the authorized media with Playwright `page.locator('input[type
 
 ## Authentication
 
-Use a dedicated Clerk test account or a manually authenticated browser context saved with Playwright `storageState`. Keep credentials and state files outside the repository. The test skips when `E2E_AUTH_STATE` is absent so an unauthenticated run cannot be mistaken for a product failure.
+Use a dedicated Firebase test account or a manually authenticated browser context saved with Playwright `storageState`. Keep credentials and state files outside the repository. The test skips when `E2E_AUTH_STATE` is absent so an unauthenticated run cannot be mistaken for a product failure.
 
 ## Additional media
 
@@ -36,7 +36,7 @@ Basketball and Podcast runs require separately authorized local media. Set the c
 ## Troubleshooting
 
 - `ENOENT`: verify the media path and read access.
-- Clerk redirect: regenerate the persisted authenticated state through the normal UI flow.
+- Firebase sign-in issue: check that Google sign-in is enabled and the web origin is listed under Firebase authorized domains, then regenerate the persisted authenticated state through the normal UI flow.
 - `setInputFiles` failure: verify the test is running under Playwright Chromium, not the Codex extension backend.
 - Missing job ID or event request: the test fails before claiming pipeline success.
 - Trace/screenshots: inspect the Playwright result directory; use `--trace on` for a full trace on a diagnostic run.

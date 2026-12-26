@@ -26,9 +26,6 @@ export function createGithubResources(
 
   // Secrets to set in GitHub Actions
   const secretDefs = [
-    { name: "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", value: process.env.CLERK_PUBLISHABLE_KEY || "" },
-    { name: "CLERK_SECRET_KEY", value: process.env.CLERK_SECRET_KEY || "" },
-    { name: "CLERK_WEBHOOK_SECRET", value: process.env.CLERK_WEBHOOK_SECRET || "" },
     { name: "SENTRY_DSN", value: process.env.SENTRY_DSN || "" },
     { name: "SENTRY_ORG", value: process.env.SENTRY_ORG || "" },
     { name: "SENTRY_PROJECT", value: process.env.SENTRY_PROJECT || "" },

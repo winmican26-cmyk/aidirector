@@ -1,7 +1,7 @@
 # AI Director — Production Deploy Runbook
 
 **Audience:** solo operator (Mike) or on-call  
-**Stack:** Neon Postgres · Upstash Redis · Modal (GPU/CPU workers) · Vercel (Next.js) · Cloudflare R2 · Clerk · Stripe
+**Stack:** Neon Postgres · Upstash Redis · Modal (GPU/CPU workers) · Vercel (Next.js) · Cloudflare R2 · Firebase Authentication · Stripe
 
 ---
 
@@ -41,7 +41,7 @@ Never run migrations concurrently. Neon supports branching — create a branch t
 
 ---
 
-## 2. API server (Docker / Fly.io / Railway)
+## 2. API server (Docker / Vercel serverless)
 
 ### Docker build
 
@@ -61,27 +61,24 @@ docker run --rm \
 
 Check `GET /health` → `{"status":"ok"}` and `GET /health/queue` → queue depths.
 
-### Deploy to Railway / Fly
+### Deploy to Vercel
 
-The Dockerfile is the deploy unit. Platform-specific steps:
+The FastAPI app is deployed to Vercel as serverless functions. The Dockerfile is used for local testing only.
 
-**Railway:**
+**Vercel:**
 ```bash
-railway up --service aidirector-api
+cd apps/api
+vercel --prod
+# Or push to main — Vercel auto-deploys on merge
 ```
 
-**Fly.io:**
-```bash
-fly deploy --app aidirector-api
-```
-
-Wait for health checks to pass before proceeding.
+Wait for deployment to complete before proceeding.
 
 ---
 
 ## 3. RQ worker
 
-The worker uses the same Docker image with a different `CMD`. On Railway/Fly, add a second service pointing at the same image:
+The worker uses the same Docker image with a different `CMD`. For Vercel + Neon deployment, the worker runs alongside the API container or via RQ with external Redis:
 
 ```bash
 rq worker --url $REDIS_URL q:render-cpu q:cv q:llm q:export
@@ -149,9 +146,11 @@ vercel --prod
 
 | Var | Notes |
 |-----|-------|
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk dashboard → API Keys |
-| `CLERK_SECRET_KEY` | same |
 | `NEXT_PUBLIC_API_URL` | e.g. `https://api.aidirector.io` |
+| `NEXT_PUBLIC_FIREBASE_API_KEY` | Firebase Console → Project settings → Web app config |
+| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | same |
+| `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | same |
+| `NEXT_PUBLIC_FIREBASE_APP_ID` | same |
 
 ---
 
@@ -171,12 +170,12 @@ vercel --prod
    - `invoice.payment_failed`
 4. Copy the signing secret → set `STRIPE_WEBHOOK_SECRET` in production env
 
-### Clerk
+### Firebase Authentication
 
-1. Clerk dashboard → Webhooks → Add endpoint
-2. URL: `https://api.aidirector.io/api/webhooks/clerk`
-3. Events: `user.created`, `user.updated`, `user.deleted`, `organization.created`, `organizationMembership.created`
-4. Copy the signing secret → set `CLERK_WEBHOOK_SECRET` in production env
+1. Firebase Console → Authentication → Sign-in method → enable Google.
+2. Authentication → Settings → Authorized domains: add the production web domain.
+3. Register a Firebase web app and set the four `NEXT_PUBLIC_FIREBASE_*` values in Vercel.
+4. Set `FIREBASE_PROJECT_ID` in the API and worker environments so API ID-token checks use the same project.
 
 ---
 
@@ -188,9 +187,7 @@ vercel --prod
 |-----|----------------|
 | `DATABASE_URL` | Neon dashboard → Connection string (pooled) |
 | `REDIS_URL` | Upstash dashboard → REST URL |
-| `CLERK_SECRET_KEY` | Clerk dashboard → API Keys |
-| `CLERK_PUBLISHABLE_KEY` | same |
-| `CLERK_WEBHOOK_SECRET` | Clerk dashboard → Webhooks → signing secret |
+| `FIREBASE_PROJECT_ID` | Firebase Console → Project settings |
 
 ### Warn-only (app degrades gracefully but ops should be alerted)
 
@@ -237,7 +234,7 @@ Expected output: both `/health` and `/health/queue` return 200.
 | API image | Re-deploy previous Docker tag |
 | Modal | `modal deploy` the previous commit's `modal_app.py` |
 | Next.js | Vercel dashboard → Deployments → Promote previous |
-| Stripe/Clerk webhooks | No rollback needed — idempotent |
+| Stripe webhooks | No rollback needed — idempotent |
 
 ---
 
@@ -252,6 +249,6 @@ Expected output: both `/health` and `/health/queue` return 200.
 | Upstash console | https://console.upstash.com |
 | Modal dashboard | https://modal.com/apps |
 | Vercel dashboard | https://vercel.com/dashboard |
-| Clerk dashboard | https://dashboard.clerk.com |
+| Firebase Console | https://console.firebase.google.com/ |
 | Stripe dashboard | https://dashboard.stripe.com |
 | Cloudflare R2 | https://dash.cloudflare.com |

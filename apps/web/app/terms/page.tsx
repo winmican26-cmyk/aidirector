@@ -87,7 +87,7 @@ export default function TermsPage() {
 
           <Section title="4. Account Registration">
             <p>
-              To access most features you must create an account via Clerk authentication. You are responsible for maintaining the confidentiality of your credentials and for all activity under your account. You must notify us immediately of any unauthorised use at <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
+              To access most features you must create an account via Google sign-in through Firebase Authentication. You are responsible for maintaining the confidentiality of your credentials and for all activity under your account. You must notify us immediately of any unauthorised use at <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
             </p>
             <p>
               We reserve the right to suspend or terminate accounts that violate these Terms or that we reasonably believe pose a security risk.
