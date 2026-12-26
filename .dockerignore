@@ -1,6 +1,6 @@
 # Docker build context is the repo root (apps/api/Dockerfile needs
-# packages/intel). Keep the context small and never leak secrets/dev
-# artifacts into an image layer.
+# packages/intel; apps/web/Dockerfile also builds from this root). Keep the
+# context small and never leak secrets/dev artifacts into an image layer.
 
 .git
 .github
@@ -16,15 +16,14 @@ node_modules
 **/node_modules
 **/__pycache__
 **/*.pyc
+**/.next
 
 # Secrets — never send these to the Docker daemon / bake into a layer.
 .env
 .env.*
 !.env.example
 
-# Unrelated app trees / large local media / scratch output — not needed by
-# the API image and would otherwise bloat the build context significantly.
-apps/web
+# Large local media / scratch output.
 apps/_local_storage
 video-work
 lilla-fika-graphics

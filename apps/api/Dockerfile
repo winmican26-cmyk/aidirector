@@ -51,8 +51,17 @@ COPY --from=builder /app/intel /app/intel
 # Alembic migrations bundled so the container can run `alembic upgrade head`
 COPY apps/api/alembic/ /app/alembic/
 COPY apps/api/alembic.ini /app/alembic.ini
-COPY apps/api/docker-entrypoint.sh /app/docker-entrypoint.sh
-RUN chmod +x /app/docker-entrypoint.sh
+RUN printf '%s\n' \
+    '#!/bin/sh' \
+    'set -e' \
+    'if [ "${RUN_MIGRATIONS:-false}" = "true" ]; then' \
+    '    echo "docker-entrypoint: running alembic upgrade head..."' \
+    '    alembic upgrade head' \
+    '    echo "docker-entrypoint: migrations complete."' \
+    'fi' \
+    'exec "$@"' \
+    > /app/docker-entrypoint.sh \
+    && chmod +x /app/docker-entrypoint.sh
 
 ENV PATH="/app/.venv/bin:$PATH" \
     # /app/src → the `api` package. /app → the `workers` package (enqueued
