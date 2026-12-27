@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmegaClips</title>
+  <style>
+    :root {
+      --bg: #07080f;
+      --surface: #0e1020;
+      --border: #1e2240;
+      --glow: #00e5ff;
+      --green: #00ff88;
+      --text: #e2e8f0;
+      --muted: #64748b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+    }
+    main {
+      width: min(820px, 100%);
+      padding: 32px 20px 64px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    #drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+    }
+    #drop-zone.dragover { border-color: var(--glow); }
+    #file-input { display: none; }
+    #file-pill, #status-card, #clips-card, #error-box { display: none; }
+    #file-pill.show, #status-card.show, #clips-card.show, #error-box.show { display: block; }
+    .btn-glow {
+      width: 100%;
+      margin-top: 16px;
+      padding: 14px;
+      border: none;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #00b4d8, #2563eb);
+      color: white;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-glow:disabled { opacity: 0.5; cursor: not-allowed; }
+    .progress-track {
+      height: 5px;
+      background: var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--glow);
+    }
+    .progress-fill.indeterminate {
+      width: 40%;
+      animation: slide 1.6s ease-in-out infinite;
+    }
+    @keyframes slide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(300%); }
+    }
+    .clips-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 16px;
+    }
+    .clip-item {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: #0a0b14;
+    }
+    .clip-item video {
+      width: 100%;
+      aspect-ratio: 9 / 16;
+      background: black;
+      object-fit: cover;
+    }
+    .clip-label {
+      padding: 8px 10px;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #error-box {
+      color: #f87171;
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-top: 16px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="card">
+      <h1>OmegaClips</h1>
+      <p>Upload a football match and run the live `football_pipeline` path.</p>
+      <div id="drop-zone">
+        <p>Drop your match video here or click to browse</p>
+        <p>MP4 only in the browser flow</p>
+        <input id="file-input" type="file" accept="video/mp4" />
+      </div>
+      <div id="file-pill">
+        <strong>Selected:</strong> <span id="file-name"></span>
+      </div>
+      <div id="error-box"></div>
+      <button class="btn-glow" id="run-btn" disabled>Upload and Analyze</button>
+    </div>
+
+    <div class="card" id="status-card">
+      <div id="status-text">Waiting...</div>
+      <div class="progress-track">
+        <div class="progress-fill indeterminate" id="progress-fill"></div>
+      </div>
+      <p id="clips-count"></p>
+    </div>
+
+    <div class="card" id="clips-card">
+      <h2>Output Clips <span id="clips-badge">0</span></h2>
+      <div class="clips-grid" id="clips-grid"></div>
+    </div>
+  </main>
+
+  <script>
+    const dropZone = document.getElementById("drop-zone");
+    const fileInput = document.getElementById("file-input");
+    const filePill = document.getElementById("file-pill");
+    const fileName = document.getElementById("file-name");
+    const runBtn = document.getElementById("run-btn");
+    const statusCard = document.getElementById("status-card");
+    const statusText = document.getElementById("status-text");
+    const progressFill = document.getElementById("progress-fill");
+    const clipsCount = document.getElementById("clips-count");
+    const clipsCard = document.getElementById("clips-card");
+    const clipsGrid = document.getElementById("clips-grid");
+    const clipsBadge = document.getElementById("clips-badge");
+    const errorBox = document.getElementById("error-box");
+
+    let selectedFile = null;
+
+    dropZone.addEventListener("dragover", event => {
+      event.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+
+    dropZone.addEventListener("dragleave", () => {
+      dropZone.classList.remove("dragover");
+    });
+
+    dropZone.addEventListener("drop", event => {
+      event.preventDefault();
+      dropZone.classList.remove("dragover");
+      const file = event.dataTransfer.files[0];
+      if (file) setFile(file);
+    });
+
+    dropZone.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files[0]) setFile(fileInput.files[0]);
+    });
+
+    function setFile(file) {
+      if (!file.name.toLowerCase().endsWith(".mp4")) {
+        showError("Only .mp4 files are supported in the browser flow.");
+        return;
+      }
+      selectedFile = file;
+      fileName.textContent = file.name;
+      filePill.classList.add("show");
+      runBtn.disabled = false;
+      hideError();
+    }
+
+    runBtn.addEventListener("click", async () => {
+      if (!selectedFile) return;
+
+      runBtn.disabled = true;
+      hideError();
+      statusCard.classList.add("show");
+      clipsCard.classList.remove("show");
+      clipsGrid.innerHTML = "";
+      clipsBadge.textContent = "0";
+      setStatus("Uploading and analyzing video...", true);
+      clipsCount.textContent = "Running the football pipeline for this upload only...";
+
+      const formData = new FormData();
+      formData.append("video", selectedFile);
+
+      try {
+        const response = await fetch("/analyze", {
+          method: "POST",
+          body: formData
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.detail || "Analyze request failed.");
+        }
+
+        setStatus(`Done - ${result.num_clips} clips generated`, false);
+        clipsCount.textContent = result.warnings && result.warnings.length
+          ? `Warnings: ${result.warnings.join(", ")}`
+          : "";
+        renderClips(result.job_id, result.clips || []);
+      } catch (error) {
+        setStatus("Error - see below", false);
+        showError(error.message || "Analyze request failed.");
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    function setStatus(message, busy) {
+      statusText.textContent = message;
+      if (busy) {
+        progressFill.classList.add("indeterminate");
+        progressFill.style.width = "";
+      } else {
+        progressFill.classList.remove("indeterminate");
+        progressFill.style.width = "100%";
+      }
+    }
+
+    function renderClips(jobId, clips) {
+      clipsBadge.textContent = String(clips.length);
+      if (!clips.length) return;
+
+      clipsCard.classList.add("show");
+      clipsGrid.innerHTML = "";
+      clips.forEach(clip => {
+        const clipName = clip.clip_path.split("/").pop();
+        const item = document.createElement("div");
+        item.className = "clip-item";
+        item.innerHTML = `
+          <video src="/jobs/${jobId}/clips/${clipName}" muted loop playsinline preload="metadata"
+            onmouseenter="this.play()" onmouseleave="this.pause(); this.currentTime=0;"></video>
+          <div class="clip-label">${clipName}</div>
+        `;
+        clipsGrid.appendChild(item);
+      });
+    }
+
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.classList.add("show");
+    }
+
+    function hideError() {
+      errorBox.textContent = "";
+      errorBox.classList.remove("show");
+    }
+  </script>
+</body>
+</html>

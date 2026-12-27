@@ -1,0 +1,84 @@
+# ── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+.venv/
+venv/
+env/
+
+# ── Runtime / generated artifacts ─────────────────────────────────────────────
+workspace/
+storage/
+output/
+artifacts/
+input/
+*.sqlite3
+*.sqlite
+
+# ── Debug outputs that should never be committed ──────────────────────────────
+calib_*.jpg
+roi_*.jpg
+roi_scan_*.jpg
+scan_180_*.jpg
+frame_*.jpg
+debug_*.jpg
+*.TEMP_MPY_*.mp4
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+*.err.log
+
+# ── Scratch / temp ────────────────────────────────────────────────────────────
+.tmp/
+.tmp_*/
+scratch/
+pytest-cache-files-*/
+.pytest_cache/
+
+# ── Test videos (large binary) ────────────────────────────────────────────────
+hard_limit.mp4
+soft_limit.mp4
+
+# ── Secrets / env ─────────────────────────────────────────────────────────────
+.env
+.env.*
+*.pem
+*.key
+
+# ── VS Code ───────────────────────────────────────────────────────────────────
+.vscode/settings.json
+.vscode/launch.json
+
+# ── Node / frontend ──────────────────────────────────────────────────────────
+frontend/node_modules/
+frontend/.next/
+football-app/node_modules/
+football-app/.next/
+
+# ── TypeScript build artifacts ────────────────────────────────────────────────
+frontend/next-env.d.ts
+frontend/tsconfig.tsbuildinfo
+frontend/frontend/
+
+# ── Frontend debug text dumps ─────────────────────────────────────────────────
+frontend/home_check.txt
+frontend/layout_css.txt
+frontend/page_output.txt
+
+# ── AI assistant tool folders ─────────────────────────────────────────────────
+.claude/
+.qwen/
+
+# ── Unnamed video files ───────────────────────────────────────────────────────
+-version
+
+# ── OS ────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+nul
