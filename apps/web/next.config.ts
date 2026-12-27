@@ -38,7 +38,7 @@ const cspDirectives = [
     .filter(Boolean)
     .join(" "),
   // Frames: Stripe payment element + Firebase Auth Google Sign-In popup/iframe
-  "frame-src https://js.stripe.com https://hooks.stripe.com https://*.firebaseapp.com https://accounts.google.com",
+  "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://*.firebaseapp.com https://accounts.google.com",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -71,11 +71,19 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: "/(.*)",
+        source: "/((?!__/auth/).*)",
         headers: securityHeaders,
       },
     ];
-  },
+    },
+    async rewrites() {
+        return [
+        {
+        source: "/__/auth/:path*",
+        destination: "https://aidirector-5ea19.firebaseapp.com/__/auth/:path*",
+      },
+      ];
+    },
 };
 
 export default withSentryConfig(nextConfig, {
