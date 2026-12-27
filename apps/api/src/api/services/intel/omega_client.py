@@ -5,6 +5,7 @@ Used by routers/health checks. Does not import `football_pipeline.*`.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -30,7 +31,18 @@ def _find_repo_root() -> Path:
     return Path("/app")
 
 
-_INTEL_DIR = _find_repo_root() / "packages" / "intel"
+def _resolve_intel_dir() -> Path:
+    candidates: list[Path] = []
+    for var in ("OMEGA_CLIPS_PATH", "INTEL_PATH"):
+        if os.environ.get(var):
+            candidates.append(Path(os.environ[var]).expanduser())
+    candidates += [Path("/app/intel"), Path("/app/packages/intel"), Path("/intel"), _find_repo_root() / "packages" / "intel"]
+    for cand in candidates:
+        if (cand / "football_pipeline" / "__init__.py").is_file():
+            return cand
+    return candidates[-1]
+
+_INTEL_DIR = _resolve_intel_dir()
 
 
 def submodule_sha() -> str | None:
