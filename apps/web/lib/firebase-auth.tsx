@@ -70,22 +70,40 @@ export function FirebaseAuthProvider({
       setLoading(false);
       return;
     }
-    // Redirect sign-in is primary: popup auth handler lives on the
-    // firebaseapp.com authDomain, cross-domain from the Railway origin,
-    // and the popup result does not persist there (verified in prod).
-    getRedirectResult(auth).catch((err) => {
-      const code = (err as { code?: string })?.code ?? "";
-      setAuthError(
-        code === "auth/unauthorized-domain"
-          ? "Sign-in is not enabled for this domain yet. Add this site under Firebase Authentication → Settings → Authorized domains, then try again."
-          : `Sign-in failed${code ? ` (${code})` : ""}. Please try again.`,
-      );
-    });
+    // Redirect sign-in is primary. The auth handler must be served from
+    // this app's own domain (next.config rewrites /__/auth/* to the
+    // project's firebaseapp.com handler, and
+    // NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN is this app's hostname): with a
+    // cross-domain authDomain, Chrome storage partitioning drops the
+    // redirect result and the app returns still signed out with no
+    // error (verified in prod for both popup and redirect).
+    getRedirectResult(auth)
+      .then((result) => {
+        console.info(
+          "[auth] getRedirectResult:",
+          result?.user ? `signed in as ${result.user.email}` : "no result",
+        );
+        if (!result?.user && sessionStorage.getItem("aidirector-signin-redirect")) {
+          setAuthError(
+            "Sign-in returned without a session. Check that this domain is in Firebase Authentication → Settings → Authorized domains and that NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN matches this site's hostname, then try again.",
+          );
+        }
+      })
+      .catch((err) => {
+        const code = (err as { code?: string })?.code ?? "";
+        console.warn("[auth] getRedirectResult error:", code || err);
+        setAuthError(
+          code === "auth/unauthorized-domain"
+            ? "Sign-in is not enabled for this domain yet. Add this site under Firebase Authentication → Settings → Authorized domains, then try again."
+            : `Sign-in failed${code ? ` (${code})` : ""}. Please try again.`,
+        );
+      });
     return onAuthStateChanged(
       auth,
       (nextUser: User | null) => {
         setUser(nextUser);
         setLoading(false);
+        if (nextUser) setAuthError(null);
         if (nextUser && sessionStorage.getItem("aidirector-signin-redirect")) {
           sessionStorage.removeItem("aidirector-signin-redirect");
           router.push("/app");
