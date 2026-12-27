@@ -611,11 +611,11 @@ export default function Home() {
         </div>
 
         {/* Pricing cards */}
-        <div className="grid lg:grid-cols-3 gap-6 items-start">
+        <div className="grid md:grid-cols-3 gap-6 items-stretch">
           {PLANS.map((plan) => (
             <div
               key={plan.name}
-              className="relative rounded-2xl p-7 flex flex-col"
+              className="relative rounded-2xl p-7 flex flex-col h-full"
               style={{
                 background: plan.highlighted ? "rgba(0,230,161,0.04)" : "var(--color-surface-1)",
                 border: plan.highlighted
