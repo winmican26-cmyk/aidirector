@@ -13,7 +13,8 @@ import {
   GoogleAuthProvider,
   getAuth,
   onAuthStateChanged,
-  signInWithPopup,
+  getRedirectResult,
+  signInWithRedirect,
   signOut,
   type Auth,
   type User,
@@ -36,6 +37,7 @@ const auth: Auth | null = app ? getAuth(app) : null;
 export interface FirebaseAuthContextValue {
   user: User | null;
   loading: boolean;
+  authError: string | null;
   getToken: () => Promise<string | null>;
   signIn: () => Promise<void>;
   signOutUser: () => Promise<void>;
@@ -44,6 +46,7 @@ export interface FirebaseAuthContextValue {
 const Context = createContext<FirebaseAuthContextValue>({
   user: null,
   loading: true,
+  authError: null,
   getToken: async () => null,
   signIn: async () => {},
   signOutUser: async () => {},
@@ -59,28 +62,51 @@ export function FirebaseAuthProvider({
 }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const router = useRouter();
 
   useEffect(() => {
     if (!auth) {
       setLoading(false);
       return;
     }
-    return onAuthStateChanged(auth, (nextUser: User | null) => {
-      setUser(nextUser);
-      setLoading(false);
+    // Redirect sign-in is primary: popup auth handler lives on the
+    // firebaseapp.com authDomain, cross-domain from the Railway origin,
+    // and the popup result does not persist there (verified in prod).
+    getRedirectResult(auth).catch((err) => {
+      const code = (err as { code?: string })?.code ?? "";
+      setAuthError(
+        code === "auth/unauthorized-domain"
+          ? "Sign-in is not enabled for this domain yet. Add this site under Firebase Authentication → Settings → Authorized domains, then try again."
+          : `Sign-in failed${code ? ` (${code})` : ""}. Please try again.`,
+      );
     });
-  }, []);
+    return onAuthStateChanged(
+      auth,
+      (nextUser: User | null) => {
+        setUser(nextUser);
+        setLoading(false);
+        if (nextUser && sessionStorage.getItem("aidirector-signin-redirect")) {
+          sessionStorage.removeItem("aidirector-signin-redirect");
+          router.push("/app");
+        }
+      },
+      () => setLoading(false),
+    );
+  }, [router]);
 
   const value = useMemo<FirebaseAuthContextValue>(
     () => ({
       user,
       loading,
+      authError,
       getToken: async () => (user ? user.getIdToken() : null),
       signIn: async () => {
         if (!auth) {
           throw new Error("Firebase web configuration is missing");
         }
-        await signInWithPopup(auth, new GoogleAuthProvider());
+        sessionStorage.setItem("aidirector-signin-redirect", "1");
+        await signInWithRedirect(auth, new GoogleAuthProvider());
       },
       signOutUser: async () => {
         if (auth) {
@@ -88,7 +114,7 @@ export function FirebaseAuthProvider({
         }
       },
     }),
-    [user, loading],
+    [user, loading, authError],
   );
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
@@ -121,20 +147,50 @@ export function GoogleSignInButton({
 }: {
   children: React.ReactNode;
 }) {
-  const { signIn } = useFirebaseAuth();
+  const { signIn, authError } = useFirebaseAuth();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleSignIn = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await signIn(); // navigates to Google; returns via getRedirectResult
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? "";
+      const message =
+        code === "auth/unauthorized-domain"
+          ? "Sign-in is not enabled for this domain yet. Add this site under Firebase Authentication → Settings → Authorized domains, then try again."
+          : `Sign-in failed${code ? ` (${code})` : ""}. Please try again.`;
+      setError(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <span
-      onClick={() => void signIn()}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e: React.KeyboardEvent<HTMLSpanElement>) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          void signIn();
-        }
-      }}
-    >
-      {children}
+    <span className="inline-flex flex-col items-start gap-2">
+      <span
+        onClick={() => void handleSignIn()}
+        role="button"
+        tabIndex={0}
+        aria-disabled={busy}
+        className="inline-block cursor-pointer"
+        onKeyDown={(e: React.KeyboardEvent<HTMLSpanElement>) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            void handleSignIn();
+          }
+        }}
+      >
+        {children}
+      </span>
+      {error ?? authError ? (
+        <span role="alert" className="max-w-xs text-xs text-red-400">
+          {error ?? authError}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -160,7 +216,7 @@ export function FirebaseUserButton() {
 }
 
 /**
- * Protects authenticated route layouts, redirecting unauthenticated visitors to "/".
+ * Protects authenticated route layouts, showing a sign-in screen to unauthenticated visitors.
  */
 export function RequireFirebaseAuth({
   children,
@@ -168,13 +224,6 @@ export function RequireFirebaseAuth({
   children: React.ReactNode;
 }) {
   const { user, loading } = useFirebaseAuth();
-  const router = useRouter();
-
-  useEffect(() => {
-    if (!loading && !user) {
-      router.replace("/");
-    }
-  }, [loading, user, router]);
 
   if (loading) {
     return <div className="min-h-screen" aria-busy="true" />;
