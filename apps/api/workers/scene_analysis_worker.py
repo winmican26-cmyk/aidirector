@@ -320,6 +320,27 @@ def _persist_analysis_result(
     )
 
 
+def _resolve_intel_path() -> Path:
+    import os
+    candidates: list[Path] = []
+    for var in ("OMEGA_CLIPS_PATH", "INTEL_PATH"):
+        if os.environ.get(var):
+            candidates.append(Path(os.environ[var]).expanduser())
+    candidates += [Path("/app/intel"), Path("/app/packages/intel"), Path("/intel")]
+    here = Path(__file__).resolve()
+    for ancestor in here.parents:
+        candidates += [ancestor / "packages" / "intel", ancestor / "intel"]
+    candidates += [Path.cwd() / "packages" / "intel", Path.cwd() / "intel"]
+    seen: set[Path] = set()
+    for cand in candidates:
+        if cand in seen:
+            continue
+        seen.add(cand)
+        if (cand / "football_pipeline" / "__init__.py").is_file():
+            return cand
+    raise RuntimeError("OmegaClips intel not found: no football_pipeline/__init__.py under " + ", ".join(str(c) for c in seen))
+
+
 def _run_omega_clips(job_id: str, source_path, log, content_type: str = "football") -> list[dict]:
     """Run OmegaClips FI-1→FI-13 and normalize its event artifact."""
     if content_type == "podcast":
@@ -330,8 +351,8 @@ def _run_omega_clips(job_id: str, source_path, log, content_type: str = "footbal
     import json
     import tempfile
 
-    intel_path = Path(__file__).resolve().parents[3] / "packages" / "intel"
-    if intel_path.exists() and str(intel_path) not in __import__("sys").path:
+    intel_path = _resolve_intel_path()
+    if str(intel_path) not in __import__("sys").path:
         __import__("sys").path.insert(0, str(intel_path))
     from football_pipeline.config import PipelineConfig
     from football_pipeline.orchestrator import FootballPipelineOrchestrator
