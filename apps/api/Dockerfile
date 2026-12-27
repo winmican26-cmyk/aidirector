@@ -19,6 +19,10 @@ COPY apps/api/pyproject.toml ./
 COPY apps/api/src/ ./src/
 COPY apps/api/workers/ ./workers/
 COPY packages/intel/ ./intel/
+# Fail the build loudly if the (private) submodule was not fetched
+RUN test -f ./intel/football_pipeline/__init__.py || { \
+      echo "ERROR: packages/intel/football_pipeline missing — git submodule not fetched (private OmegaClips). Grant the builder access / init submodules before build." >&2; \
+      exit 1; }
 
 # Install into /build/.venv (no-system-python keeps it isolated). The
 # "intel" extra pulls in opencv/numpy/pytesseract/anthropic — required at
@@ -68,6 +72,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     # by string name as "workers.scene_analysis_worker...", see jobs.py).
     # /app/intel → football_pipeline (the OmegaClips submodule).
     PYTHONPATH="/app/src:/app:/app/intel" \
+OMEGA_CLIPS_PATH="/app/intel" \
     PYTHONUNBUFFERED=1 \
     # Point drawtext to Liberation Sans (installed above)
     FFMPEG_DRAWTEXT_FONT="/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
