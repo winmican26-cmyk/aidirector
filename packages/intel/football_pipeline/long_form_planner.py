@@ -184,7 +184,7 @@ def build_long_form_plan(
         "phases": phases,
         "selected_clips": selected,
         "total_estimated_duration_sec": round(total_duration, 3),
-        "blockers": [],
+        "blockers": [], "coverage": {"mandatory_selected": sum(1 for item in selected if str(item.get("event_type") or "") in MANDATORY_EVENT_TYPES), "event_types": sorted({str(item.get("event_type") or "") for item in selected})},
         "warnings": warnings,
         "honest_limits": _long_form_honest_limits(),
     }
@@ -193,7 +193,7 @@ def build_long_form_plan(
 def _is_clip_eligible(item: dict[str, Any], config: Any) -> bool:
     quality = max(float(item.get("render_qc_score_v2", 0.0) or 0.0), float(item.get("packaging_quality_score", 0.0) or 0.0))
     priority = float(item.get("export_priority_score", 0.0) or 0.0)
-    return quality >= 0.7 and priority >= 0.45 and bool(item.get("output_file_path"))
+    return bool(item.get("output_file_path")) and (str(item.get("event_type") or "") in MANDATORY_EVENT_TYPES or str(item.get("event_type") or "") in DIVERSITY_QUOTAS or (quality >= 0.5 and priority >= 0.35))
 
 
 def _score_clip(item: dict[str, Any], match_duration_sec: float, variant_name: str) -> dict[str, Any]:
