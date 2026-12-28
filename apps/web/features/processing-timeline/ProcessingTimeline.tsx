@@ -15,7 +15,7 @@ interface Props {
 }
 
 export function ProcessingTimeline({ jobId }: Props) {
-  const api = useApi();
+  const { endpoints } = useApi();
   const { view, stages, loading } = useJobView(jobId);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
@@ -38,7 +38,7 @@ export function ProcessingTimeline({ jobId }: Props) {
     setRetrying(true);
     setRetryError(null);
     try {
-      await api.retryJob(jobId);
+      await endpoints.retryJob(jobId);
       setRetryDone(true);
     } catch (e) {
       setRetryError(e instanceof Error ? e.message : "Retry failed");
@@ -64,7 +64,7 @@ export function ProcessingTimeline({ jobId }: Props) {
               {view.upload.filename}
             </h2>
             <p className="text-xs text-[color:var(--color-text-tertiary)] mt-1 font-mono uppercase tracking-wide">
-              job {shortenId(view.job.id)} · intel {shortenHash(view.job.intel_suite_hash)} · created{" "}
+              job {shortenId(view.job.id)} · intel {shortenHash(view.job.intel_version)} · created{" "}
               {formatRelativeTime(view.job.created_at)}
             </p>
           </div>
