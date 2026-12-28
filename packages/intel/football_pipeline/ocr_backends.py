@@ -131,7 +131,7 @@ class TesseractOCREngine:
         self._pytesseract = pytesseract
 
         # Resolve binary path
-        cmd = tesseract_cmd
+        import shutil; cmd = tesseract_cmd or shutil.which("tesseract")
         if not cmd:
             for candidate in self._WINDOWS_PATHS:
                 if os.path.isfile(candidate):
