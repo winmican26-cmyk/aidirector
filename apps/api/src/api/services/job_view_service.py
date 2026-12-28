@@ -184,7 +184,7 @@ def _build_job_view_from_db(
         .limit(1)
     ).scalar_one_or_none()
     director_plan_contract: DirectorPlanContract | None = (
-        DirectorPlanContract.model_validate(plan_row.plan_json) if plan_row else None
+        _safe_director_plan(plan_row) if plan_row else None
     )
 
     render_jobs = (
