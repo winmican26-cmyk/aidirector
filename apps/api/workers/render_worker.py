@@ -171,7 +171,7 @@ def _execute_render_job(payload: dict) -> dict:
     # ------------------------------------------------------------------
     base_results: list[dict] = []
     with SessionLocal() as db:
-        job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+        job = db.execute(select(Job).where(Job.id == job_id)).scalars().first()
         if job is None:
             raise ValueError(f"Job {job_id} not found")
         if job.status == JobStatus.SUCCEEDED.value:
@@ -187,13 +187,13 @@ def _execute_render_job(payload: dict) -> dict:
             select(DirectorPlanRow)
             .where(DirectorPlanRow.job_id == job_id)
             .order_by(DirectorPlanRow.created_at.desc())
-        ).scalar_one_or_none()
+        ).scalars().first()
         if plan_row is None:
             raise ValueError(f"No DirectorPlan found for job {job_id}")
 
         plan = DirectorPlanContract.model_validate(plan_row.plan_json)
 
-        upload = db.execute(select(Upload).where(Upload.id == job.upload_id)).scalar_one_or_none()
+        upload = db.execute(select(Upload).where(Upload.id == job.upload_id)).scalars().first()
         tenant_slug = str(job.tenant_id)[:8]
 
         # Use a temp dir for SRTs when caller doesn't provide one.
@@ -272,14 +272,14 @@ def _execute_render_job(payload: dict) -> dict:
                 if existing.status == RenderJobStatus.SUCCEEDED.value:
                     output = db.execute(
                         select(RenderOutput).where(RenderOutput.render_job_id == existing.id)
-                    ).scalar_one_or_none()
+                    ).scalars().first()
                     export = (
                         db.execute(
                             select(ExportArtifact).where(
                                 ExportArtifact.render_output_id == output.id,
                                 ExportArtifact.export_status.in_(("uploaded", "published")),
                             )
-                        ).scalar_one_or_none()
+                        ).scalars().first()
                         if output is not None
                         else None
                     )
@@ -369,7 +369,7 @@ def _execute_render_job(payload: dict) -> dict:
     # ------------------------------------------------------------------
     completed_results: list[dict] = []
     with SessionLocal() as db:
-        job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+        job = db.execute(select(Job).where(Job.id == job_id)).scalars().first()
         if job is None:
             raise ValueError(f"Job {job_id} not found (deleted during render?)")
 
@@ -507,7 +507,7 @@ def _execute_render_job(payload: dict) -> dict:
 
 def _complete_job(job_id: uuid.UUID, *, total_renders: int) -> None:
     with SessionLocal() as db:
-        job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+        job = db.execute(select(Job).where(Job.id == job_id)).scalars().first()
         if job is None:
             raise ValueError(f"Job {job_id} not found while finalizing render batch")
         if job.status != JobStatus.SUCCEEDED.value:
@@ -813,7 +813,7 @@ def _record_pipeline_timing(
         }
 
         with SessionLocal() as db:
-            job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+            job = db.execute(select(Job).where(Job.id == job_id)).scalars().first()
             if job is not None:
                 existing = job.pipeline_timing or {}
                 existing.update(timing)
