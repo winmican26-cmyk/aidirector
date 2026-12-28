@@ -183,6 +183,14 @@ export default function NewClipPage() {
 
       {/* First-run onboarding overlay */}
       <OnboardingOverlay dismissOnInteraction={file !== null} />
-    </PageContainer>
-  );
-}
+      {file !== null && (
+        <div className="fixed inset-x-4 bottom-4 z-50 mx-auto flex max-w-3xl items-center justify-between gap-4 rounded-2xl border border-emerald-400/40 bg-neutral-900/95 p-4 shadow-2xl backdrop-blur lg:left-72">
+          <div className="min-w-0">
+            <p className="truncate font-semibold text-white">{file.name}</p>
+            <p className="text-sm text-neutral-400">Ready to upload</p>
+          </div>
+          <button type="button" onClick={handleCreateClips} disabled={loading} className="shrink-0 rounded-xl bg-emerald-400 px-6 py-3 font-bold text-neutral-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50">
+            {loading ? 'Uploading...' : 'Upload & Create My Clips'}
+          </button>
+        </div>
+      )}    </PageContainer>);}
