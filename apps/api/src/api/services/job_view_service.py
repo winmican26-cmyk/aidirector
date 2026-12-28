@@ -21,8 +21,12 @@ exact same shape can be returned by:
 
 from __future__ import annotations
 
-import time
-import uuid
+def _safe_director_plan(p):
+ try:
+  return DirectorPlanContract.model_validate(p.plan_json) if p is not None else None
+ except Exception:
+  return None
+import time; import uuid
 from typing import Iterable
 
 from sqlalchemy import desc, func, select
