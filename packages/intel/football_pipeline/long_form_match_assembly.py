@@ -113,7 +113,7 @@ def assemble_long_form_match(
     # Probe source video
     try:
         profile = probe_video_profile(source_path)
-        duration_sec = float(profile.get("duration_sec", 0.0))
+        duration_sec = float(profile.get("duration_sec") or profile.get("duration_seconds", 0.0))
         if duration_sec < 300.0:
             return _error_result("source_video_too_short_for_long_form")
     except Exception as exc:
@@ -394,7 +394,7 @@ def render_long_form_assembly(
     # Probe output duration
     try:
         out_profile = probe_video_profile(output_path)
-        out_duration = float(out_profile.get("duration_sec", 0.0))
+        out_duration = float(out_profile.get("duration_sec") or profile.get("duration_seconds", 0.0))
     except Exception:
         out_duration = 0.0
 
