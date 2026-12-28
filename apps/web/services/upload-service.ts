@@ -24,7 +24,7 @@ export async function processUpload(
   entryId: string,
   file: File,
   sport: string,
-  dispatch: UploadDispatchFn,
+  dispatch: UploadDispatchFn, summaryMinutes: number = 20,
 ): Promise<string | null> {
   // ── 1. Presign ────────────────────────────────────────────────────────
   dispatch(entryId, { type: "PRESIGN_REQUESTED" });
@@ -75,7 +75,7 @@ export async function processUpload(
   try {
     job = await endpoints.createJob({
       upload_id: presignResult.upload_id,
-      intent: "analyze",
+      intent: `analyze_summary_${summaryMinutes}`,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Job creation failed";
