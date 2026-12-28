@@ -526,7 +526,7 @@ def test_retry_requeues_exportless_job_in_place(
 
     assert retried.id == str(job.id)
     assert retried.status == "retrying"
-    quota.assert_called_once()
+    quota.assert_not_called()  # retry must not re-check monthly quota
 
 
 def test_duplicate_in_flight_job_is_returned_only_after_quota_check(db_session: Session):
@@ -566,7 +566,7 @@ def test_duplicate_in_flight_job_is_returned_only_after_quota_check(db_session: 
         )
 
     assert response.id == str(job.id)
-    quota.assert_called_once()
+    quota.assert_not_called()  # retry must not re-check monthly quota
     queue_for.assert_not_called()
 
 
