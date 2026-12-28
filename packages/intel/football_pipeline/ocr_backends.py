@@ -177,7 +177,7 @@ class TesseractOCREngine:
         )
         short_tess = self._get_short_path(tess_exe)
         short_tessdata = self._get_short_path(tessdata_dir)
-        cmd = f'set "TESSDATA_PREFIX={short_tessdata}" && "{short_tess}" --version >"{out_path}" 2>&1'
+        cmd = (f'set "TESSDATA_PREFIX={short_tessdata}" && "{short_tess}" --version >"{out_path}" 2>&1' if os.name == "nt" else f'TESSDATA_PREFIX="{short_tessdata}" "{short_tess}" --version >"{out_path}" 2>&1')
         try:
             rc = os.system(cmd)
             if os.path.exists(out_path):
@@ -277,7 +277,7 @@ class TesseractOCREngine:
 
             txt_path = out_path + ".txt"
             cmd = (
-                f'set "TESSDATA_PREFIX={short_tessdata}" && '
+                (f'set "TESSDATA_PREFIX={short_tessdata}" && ' if os.name == "nt" else f'TESSDATA_PREFIX="{short_tessdata}" ') +
                 f'"{short_tess}" "{short_png}" stdout --psm {self._psm} --oem {self._oem} {self._extra_config} '
                 f'>"{txt_path}" 2>&1'
             )
