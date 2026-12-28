@@ -7,7 +7,7 @@
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Surface } from "@/design-system/Surface";
 import { Button } from "@/design-system/Button";
-import type { PipelineStage } from "@/lib/api";
+import type { PipelineStage } from "@/lib/api";import { useState } from "react";import { useApi } from "@/lib/api/runtime";
 
 interface PipelineErrorCardProps {
   /** The job ID for retry navigation. */
@@ -18,7 +18,7 @@ interface PipelineErrorCardProps {
   errorMessage?: string | null;
 }
 
-export function PipelineErrorCard({ jobId, failedStage, errorMessage }: PipelineErrorCardProps) {
+export function PipelineErrorCard({ jobId, failedStage, errorMessage }: PipelineErrorCardProps) { const { endpoints } = useApi(); const [retrying, setRetrying] = useState(false); const onRetry = async () => { setRetrying(true); try { const job = await endpoints.replayJob(jobId); window.location.href = `/app/processing?job_id=${job.id}`; } catch { setRetrying(false); } };
   return (
     <Surface variant="card" className="border-[color:var(--color-status-failed)]/30">
       <div className="flex items-start gap-4">
@@ -40,7 +40,7 @@ export function PipelineErrorCard({ jobId, failedStage, errorMessage }: Pipeline
             </p>
           )}
           <div className="flex items-center gap-2 mt-3">
-            <a href={`/app/upload?retry=${jobId}`}>
+            <a href="#" onClick={(e) => { e.preventDefault(); void onRetry(); }} aria-disabled={retrying}> 
               <Button variant="primary" size="sm">
                 <RefreshCw className="h-3.5 w-3.5" />
                 Retry pipeline
