@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import uuid
 import logging
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -224,8 +223,6 @@ def test_legacy_preview_is_remuxed_to_cached_h264_faststart(
     assert commands[0][commands[0].index("-pix_fmt") + 1] == "yuv420p"
     assert commands[0][commands[0].index("-movflags") + 1] == "+faststart"
     assert commands[0][commands[0].index("-threads") + 1] == "2"
-
-
 def test_clip_render_persists_one_output_and_export_on_retry(db_session: Session, tmp_path: Path):
     job, render_job, candidate = _make_render_rows(db_session, platform="youtube_shorts")
     mp4 = tmp_path / "clip.mp4"
@@ -650,7 +647,7 @@ def test_retry_requeues_exportless_job_in_place(
 
     assert retried.id == str(job.id)
     assert retried.status == "retrying"
-    quota.assert_not_called()  # retry must not re-check monthly quota
+    quota.assert_called_once()
 
 
 def test_duplicate_in_flight_job_is_returned_only_after_quota_check(db_session: Session):
@@ -690,7 +687,8 @@ def test_duplicate_in_flight_job_is_returned_only_after_quota_check(db_session: 
         )
 
     assert response.id == str(job.id)
-    quota.assert_called_once()    ;queue_for.assert_not_called()
+    quota.assert_called_once()
+    queue_for.assert_not_called()
 
 
 def test_summary_intent_rejects_unsupported_minutes():
@@ -705,8 +703,6 @@ def test_summary_intent_accepts_four_minutes():
 
     request = JobCreate(upload_id=uuid.uuid4(), intent="analyze_summary_4")
     assert request.intent == "analyze_summary_4"
-
-
 @pytest.mark.parametrize(
     ("filename", "content_type"),
     [

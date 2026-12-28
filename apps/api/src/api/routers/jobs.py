@@ -349,7 +349,7 @@ def retry_job(
         raise HTTPException(status.HTTP_409_CONFLICT, "Only failed or export-incomplete jobs can be retried")
 
     plan = getattr(tenant, "plan", "starter") or "starter"
-    
+    check_match_quota(db, tenant_id=str(tenant.id), plan=plan)
 
     from api.services.state_transitions import transition
 

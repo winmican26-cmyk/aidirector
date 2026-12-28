@@ -538,8 +538,6 @@ def _update_render_progress(
         timing["render_persisted_count"] = persisted_count
         job.pipeline_timing = timing
         db.commit()
-
-
 def _render_one_manifest(
     *,
     manifest: RenderManifest,
