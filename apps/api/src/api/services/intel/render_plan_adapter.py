@@ -271,7 +271,7 @@ def _build_ffmpeg_command(ffmpeg: str, manifest: RenderManifest, output_path: Pa
     """Deterministic FFmpeg command. Same manifest → same command bytes."""
     cap = get_renderer(manifest.renderer)
     has_normalize = manifest.normalize_audio and "normalize_audio" in cap.capabilities
-    has_watermark = manifest.watermark and "watermark" in cap.capabilities
+    has_watermark = manifest.watermark and bool(_DRAWTEXT_FONT) and "watermark" in cap.capabilities
 
     # ── Crop strategy ─────────────────────────────────────────────────
     # Three modes:
@@ -323,7 +323,7 @@ def _build_ffmpeg_command(ffmpeg: str, manifest: RenderManifest, output_path: Pa
     #     output_width minus side padding, assuming an Arial-like proportional
     #     font where avg char width ≈ 0.55 × font size.
     # The smaller of those two wins, clamped to a 20px floor for legibility.
-    if manifest.title:
+    if manifest.title and _DRAWTEXT_FONT:
         title_text = manifest.title
         side_padding_px = 80
         char_ratio = 0.55
@@ -356,7 +356,7 @@ def _build_ffmpeg_command(ffmpeg: str, manifest: RenderManifest, output_path: Pa
     # at render time. So for any output resolution we use the same
     # proportional numbers (font ~5% of frame height, bottom margin
     # ~8% of frame height).
-    if manifest.subtitle_uri:
+    if manifest.subtitle_uri and Path(manifest.subtitle_uri).exists():
         force_style = (
             "FontName=Arial,"
             "FontSize=16,"  # ~5% of frame height (libass scales)
