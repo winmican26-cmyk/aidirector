@@ -21,7 +21,6 @@ from typing import Optional, Iterable, Any
 
 import cv2
 import numpy as np
-from werkzeug.utils import secure_filename
 
 from . import run_football_job
 from .asset_intake import inspect_video, write_intake_report
@@ -15163,3 +15162,11 @@ class PipelineOrchestrator:
             config=self.config,
             output_dir=benchmark_dir,
         )
+
+def secure_filename(filename):
+   import re
+   import unicodedata
+
+   filename = unicodedata.normalize("NFKD", str(filename)).encode("ascii", "ignore").decode("ascii")
+   filename = re.sub(r"[^A-Za-z0-9_.-]+", "_", filename).strip("._")
+   return filename or "upload"
