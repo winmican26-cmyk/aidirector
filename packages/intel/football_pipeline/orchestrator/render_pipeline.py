@@ -26,7 +26,7 @@ def run_render_pipeline(
     candidate_stage_result: Any,
     watermark_text: str | None = None,
 ) -> RenderStageResult:
-    packaged_events = candidate_stage_result.packaged_events
+    packaged_events = candidate_stage_result.packaged_events; print(f"RENDER_DIAG packaged={len(packaged_events)} first={packaged_events[:2]!r}", flush=True)
     event_typing_summary = candidate_stage_result.artifacts.get("event_typing_summary", {})
     highlight_packaging_summary = candidate_stage_result.artifacts.get("highlight_packaging_summary", {})
 
@@ -68,7 +68,7 @@ def run_render_pipeline(
         file_path=file_path,
         watermark_text=watermark_text,
     )
-    write_render_execution_summary(debug_dir / "render_execution_summary.json", render_exec_result)
+    write_render_execution_summary(debug_dir / "render_execution_summary.json", render_exec_result); print(f"RENDER_DIAG plan={str(render_plan_result)[:2000]!r} exec={str(render_exec_result)[:4000]!r}", flush=True)
 
     final_export_manifest = orchestrator._build_render_stage_export_manifest(
         render_plan_result=render_plan_result,
