@@ -62,7 +62,7 @@ log = logging.getLogger(__name__)
 # Max parallel FFmpeg subprocesses. Determined by CPU cores × I/O wait.
 # FFmpeg is primarily I/O-bound during decode (reading source) and encode
 # (writing output), so a higher-than-core-count ratio works well.
-_MAX_PARALLEL_RENDERS = 6
+_MAX_PARALLEL_RENDERS = 1  # 1GB worker: sequential ffmpeg to avoid OOM
 
 
 def execute_render_job(payload: dict) -> dict:
@@ -208,7 +208,7 @@ def _execute_render_job(payload: dict) -> dict:
                 source_uri=source_uri,
                 tenant_id=str(job.tenant_id),
                 tenant_slug=tenant_slug,
-                source_path=source_path,
+                source_path=None,  # skip ASR enrichment in render (memory)
                 source_duration_s=source_duration_s or (upload.duration_s if upload else None),
                 srt_output_dir=srt_output_dir,
             )
