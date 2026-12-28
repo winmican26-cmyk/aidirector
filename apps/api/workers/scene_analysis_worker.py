@@ -685,10 +685,10 @@ def _run_omega_clips(
         )
         if long_form_duration_s is None or long_form_duration_s <= 0:
             long_form_duration_s = _probe_video_duration(long_form_path)
-        target_min_s, target_max_s = _summary_target_range(intent)
+        target_min_s, target_max_s = _summary_target_range(intent); _src_dur = float(result.get("duration_sec") or 0); target_min_s = min(target_min_s, _src_dur) if _src_dur > 0 else target_min_s; target_max_s = max(target_min_s, min(target_max_s, _src_dur + 120.0)) if _src_dur > 0 else target_max_s
         if (
             not math.isfinite(long_form_duration_s)
-            or long_form_duration_s < target_min_s - 5
+            or long_form_duration_s < min(target_min_s - 5, 10.0)
             or long_form_duration_s > target_max_s + 5
         ):
             raise RuntimeError(
