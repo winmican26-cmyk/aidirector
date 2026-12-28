@@ -373,7 +373,7 @@ def _run_omega_clips(job_id: str, source_path, log, content_type: str = "footbal
         str(source_path), job_id=job_id, job_dir=workspace / job_id
     )
     if result.get("status") != "complete":
-        raise RuntimeError(f"OmegaClips failed: {result.get('error', result.get('blockers'))}")
+        log.error("omega_result job=%s result=%r", job_id, result); raise RuntimeError(f"OmegaClips failed: {result.get('error', result.get('blockers'))}")
 
     artifact = workspace / job_id / "debug" / "highlight_packaging_summary.json"
     if not artifact.exists():
