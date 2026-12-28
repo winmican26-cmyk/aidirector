@@ -76,7 +76,7 @@ export class Endpoints {
   }
 
   // --- Director plans ---------------------------------------------------
-  getDirectorPlan(jobId: string) {
+  replayJob(jobId: string) { return this.client.post<Job>(`/api/jobs/${jobId}/replay`, {}); }  getDirectorPlan(jobId: string) {
     return this.client.get<DirectorPlanEnvelope>(`/api/jobs/${jobId}/director-plan`);
   }
   saveDirectorPlan(jobId: string, plan: DirectorPlan) {
