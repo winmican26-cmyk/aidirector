@@ -169,7 +169,7 @@ class TestVideoFilters:
         assert not any("subtitles=" in f for f in filters)
 
     def test_subtitle_uri_injects_filter(self, tmp_path: Path):
-        filters = self._cmd(tmp_path, subtitle_uri="/tmp/clip.srt")
+        filters = self._cmd(tmp_path, subtitle_uri=str(Path(__file__)))
         assert any("subtitles=" in f for f in filters)
 
     def test_watermark_drawtext_present(self, tmp_path: Path):
