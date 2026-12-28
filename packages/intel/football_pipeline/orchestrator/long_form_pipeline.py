@@ -180,7 +180,7 @@ def _fallback_source_assembler(
     variant_output = {
         "output_path": output_path,
         "output_exists": lf_result.get("output_exists", False),
-        "duration_sec": lf_result.get("duration_sec", 0.0),
+        "duration_seconds": lf_result.get("duration_seconds", 0.0),
         "segment_count": lf_result.get("segment_count", 0),
         "blockers": blockers,
         "warnings": lf_result.get("warnings", []),
