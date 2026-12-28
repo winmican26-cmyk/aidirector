@@ -35,6 +35,10 @@ export function ProcessingTimeline({ jobId }: Props) {
   const missingExports = view.job.status === "succeeded" && view.exports.length === 0;
 
   async function onRetry() {
+    if (!endpoints) {
+      setRetryError("API not ready yet — try again in a moment.");
+      return;
+    }
     setRetrying(true);
     setRetryError(null);
     try {
@@ -64,7 +68,7 @@ export function ProcessingTimeline({ jobId }: Props) {
               {view.upload.filename}
             </h2>
             <p className="text-xs text-[color:var(--color-text-tertiary)] mt-1 font-mono uppercase tracking-wide">
-              job {shortenId(view.job.id)} · intel {shortenHash(view.job.intel_version)} · created{" "}
+              job {shortenId(view.job.id)} · intel {shortenHash(view.job.intel_submodule_sha)} · created{" "}
               {formatRelativeTime(view.job.created_at)}
             </p>
           </div>
