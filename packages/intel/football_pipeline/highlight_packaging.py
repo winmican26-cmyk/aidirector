@@ -28,7 +28,7 @@ _EVENT_TYPE_OFFSETS = {
     "unresolved_or_ambiguous_action": (-3.0, 2.0),
 }
 
-_DEFAULT_OFFSETS = (-3.0, 2.0)
+_DEFAULT_OFFSETS = (-3.0, 2.0); _EVENT_DURATION_CAPS = {"likely_goal_moment": 9.0, "goal": 9.0, "likely_cutback_or_final_pass": 12.0, "likely_save_like_aftermath": 8.0, "likely_shot_like_action": 8.0, "likely_dribble_breakthrough": 10.0, "likely_tackle_action": 7.0, "likely_foul_or_hard_tackle": 8.0, "likely_yellow_card_moment": 7.0, "likely_red_card_moment": 9.0, "likely_penalty_kick": 10.0, "likely_cross_like_delivery": 9.0, "likely_scramble_box_action": 10.0}
 
 
 def highlight_packaging_batch(
