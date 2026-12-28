@@ -36,9 +36,9 @@ export function Sidebar() {
   return (
     <aside className="hidden lg:flex flex-col w-72 shrink-0 border-r border-[color:var(--color-border-soft)] bg-[color:var(--color-surface-0)] h-screen sticky top-0">
       <div className="flex items-center gap-2.5 px-6 h-16 border-b border-[color:var(--color-border-soft)]">
-        <LogoMark className="h-7 w-7" />
+        <Link href="/" aria-label="AI Director home"><LogoMark className="h-7 w-7" /></Link>
         <div className="flex flex-col">
-          <span className="font-semibold tracking-tight text-sm">AI Director</span>
+          <Link href="/" className="font-semibold tracking-tight text-sm">AI Director</Link>
           <span className="text-[10px] uppercase tracking-[0.18em] text-[color:var(--color-text-tertiary)]">
             Sports · v0.9
           </span>
