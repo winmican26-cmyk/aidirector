@@ -364,7 +364,7 @@ def _run_omega_clips(job_id: str, source_path, log, content_type: str = "footbal
         pipeline_execution_mode="allow_fallback",
         strict_real_blocks_synthetic_generation=True,
         strict_real_blocks_reconstructed_outputs=True,
-        final_render_export_enabled=True,
+        final_render_export_enabled=True, long_form_match_assembly_enabled=True, long_form_target_duration_sec=(600 if str(getattr(job, 'intent', '')).endswith('_10') else 1800 if str(getattr(job, 'intent', '')).endswith('_30') else 1200),
         render_execution_enabled=True,
         publishing_layer_enabled=False,
         direct_publishing_enabled=False,
