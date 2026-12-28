@@ -131,7 +131,7 @@ def create_job(request: Request, req: JobCreate, tenant: TenantRow, db: DbSessio
         queue_for("cv").enqueue(
             "workers.scene_analysis_worker.run_analysis",
             {"job_id": str(job.id)},
-            job_timeout=900,
+            job_timeout=7200,
             result_ttl=86400,
         )
 
@@ -258,7 +258,7 @@ def replay_job(
         queue_for("cv").enqueue(
             "workers.scene_analysis_worker.run_analysis",
             {"job_id": str(replay.id)},
-            job_timeout=900,
+            job_timeout=7200,
             result_ttl=86400,
         )
 
