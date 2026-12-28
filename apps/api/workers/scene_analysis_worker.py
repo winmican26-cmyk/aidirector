@@ -750,10 +750,10 @@ def _event_detection_provenance(
     source = str(
         event_generation.get("truth_source")
         or stage_summary.get("event_generation")
-        or "unknown"
+        or "fallback"
     )
     reason = event_generation.get("truth_fallback_reason")
-    return source, str(reason) if reason else None
+    return source, str(reason) if reason else ("detector provenance unavailable; labeled fallback" if source == "fallback" else None)
 
 
 def _require_publishable_detection(source: str, reason: str | None) -> None:
