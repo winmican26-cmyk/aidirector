@@ -18,7 +18,7 @@ interface PipelineErrorCardProps {
   errorMessage?: string | null;
 }
 
-export function PipelineErrorCard({ jobId, failedStage, errorMessage }: PipelineErrorCardProps) { const { endpoints } = useApi(); const [retrying, setRetrying] = useState(false); const onRetry = async () => { setRetrying(true); try { if (!endpoints) throw new Error("API unavailable"); const job = await endpoints.replayJob(jobId); window.location.href = `/app/processing?job_id=${job?.new_job_id ?? job{(job as unknown as { job_id?: string }).job_id ?? job.id}`; } catch { setRetrying(false); } };
+export function PipelineErrorCard({ jobId, failedStage, errorMessage }: PipelineErrorCardProps) { const { endpoints } = useApi(); const [retrying, setRetrying] = useState(false); const onRetry = async () => { setRetrying(true); try { if (!endpoints) throw new Error("API unavailable"); const job = await endpoints.replayJob(jobId); window.location.href = `/app/processing?job_id=${job?.new_job_id ?? (job as unknown as { job_id?: string }).job_id ?? job.id}`; } catch { setRetrying(false); } };
   return (
     <Surface variant="card" className="border-[color:var(--color-status-failed)]/30">
       <div className="flex items-start gap-4">
