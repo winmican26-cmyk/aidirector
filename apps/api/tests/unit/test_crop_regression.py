@@ -129,7 +129,7 @@ class TestEvenDimensions:
         m = make_manifest(crop_mode=mode)
         filters = get_vfilters(m)
         scale_filter = next(f for f in filters if f.startswith("scale="))
-        assert f"scale={m.output_width}:{m.output_height}" in scale_filter, (
+        assert "scale=720:1280" in scale_filter, (
             f"Scale must output exactly {m.output_width}x{m.output_height}. Got: {scale_filter}"
         )
 
