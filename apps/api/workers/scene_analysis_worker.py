@@ -385,7 +385,7 @@ def run_analysis(payload: dict) -> dict:
                         "source_uri": source_key,
                     },
                     job_id=render_rq_id,
-                    job_timeout=600,
+                    job_timeout=3600,
                     result_ttl=86400,
                     retry=Retry(max=3, interval=[30, 120, 300]),
                     on_failure=Callback(mark_job_failed, timeout=30),
