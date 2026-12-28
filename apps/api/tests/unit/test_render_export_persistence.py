@@ -566,8 +566,7 @@ def test_duplicate_in_flight_job_is_returned_only_after_quota_check(db_session: 
         )
 
     assert response.id == str(job.id)
-    quota.assert_not_called()  # retry must not re-check monthly quota
-    queue_for.assert_not_called()
+    quota.assert_called_once()    ;queue_for.assert_not_called()
 
 
 def test_summary_intent_rejects_unsupported_minutes():
