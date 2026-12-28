@@ -11,7 +11,7 @@ import uuid
 from pathlib import PurePosixPath
 
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 
 from api.deps import Claims, DbSession, TenantRow
@@ -21,12 +21,18 @@ from api.services import r2
 from api.services.usage_events import emit_usage_event
 
 router = APIRouter(prefix="/uploads", tags=["uploads"])
+_UPLOAD_MIME_TYPES = {
+    ".mp4": {"video/mp4"},
+    ".mov": {"video/quicktime"},
+    ".mkv": {"video/x-matroska", "video/mkv"},
+}
+_MAX_UPLOAD_BYTES = 2_200_000_000
 
 
 class PresignRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = "video/mp4"
-    size_bytes: int = Field(gt=0, le=2_200_000_000)
+    size_bytes: int = Field(gt=0, le=_MAX_UPLOAD_BYTES)
     sport: str = "football"
 
     @field_validator("filename")
@@ -40,9 +46,22 @@ class PresignRequest(BaseModel):
     @field_validator("content_type")
     @classmethod
     def content_type_must_be_video(cls, value: str) -> str:
-        if not value.startswith("video/"):
-            raise ValueError("content_type must be a video MIME type")
-        return value
+        normalized = value.strip().lower()
+        if not normalized.startswith("video/"):
+            raise ValueError("content_type must be a supported video MIME type")
+        return normalized
+
+    @model_validator(mode="after")
+    def filename_and_content_type_must_match(self) -> PresignRequest:
+        suffix = PurePosixPath(self.filename).suffix.lower()
+        allowed_types = _UPLOAD_MIME_TYPES.get(suffix)
+        if allowed_types is None:
+            raise ValueError("Unsupported video extension. Use MP4, MOV, or MKV.")
+        if "content_type" not in self.model_fields_set:
+            self.content_type = sorted(allowed_types)[0]
+        if self.content_type not in allowed_types:
+            raise ValueError(f"content_type must match the {suffix[1:].upper()} file extension")
+        return self
 
 
 class PresignResponse(BaseModel):
@@ -61,6 +80,7 @@ class UploadView(BaseModel):
     duration_s: float | None
     sport: str
     status: str
+    error: str | None = None
     created_at: str
 
 
@@ -81,9 +101,24 @@ def presign(
 
     plan = getattr(tenant, "plan", "starter") or "starter"
     check_match_quota(db, tenant_id=str(tenant.id), plan=plan)
+    if not r2.is_r2_configured():
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Upload storage is not configured. Contact support or retry later.",
+        )
 
     upload_id = uuid.uuid4()
     r2_key = f"tenant/{tenant.id}/upload/{upload_id}/{req.filename}"
+    try:
+        presigned_url = r2.presign_put(r2_key, content_type=req.content_type, expires_s=900)
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).exception("uploads: presign failed for upload %s", upload_id)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Could not prepare upload storage. Please retry.",
+        ) from exc
 
     user = db.execute(select(User).where(User.firebase_uid == claims.user_id)).scalar_one_or_none()
 
@@ -110,12 +145,10 @@ def presign(
     )
     db.commit()
 
-    presign = r2.presign_put(r2_key, content_type=req.content_type, expires_s=900)
-
     return PresignResponse(
         upload_id=str(upload_id),
         r2_key=r2_key,
-        url=presign if isinstance(presign, str) else presign,
+        url=presigned_url,
         fields={},
     )
 
@@ -137,16 +170,54 @@ def mark_complete(
     if upload is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Upload not found")
 
-    head = r2.head_object(upload.r2_key)
+    try:
+        head = r2.head_object(upload.r2_key)
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "uploads: storage verification failed for upload %s", upload_id
+        )
+        _mark_upload_failed(upload, "Storage verification failed; please retry completion.")
+        db.commit()
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Could not verify the uploaded file in storage. Please retry.",
+        ) from exc
     if head is None:
+        _mark_upload_failed(upload, "The uploaded file was not found in storage.")
+        db.commit()
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "File not found in storage — upload may not have completed",
         )
 
+    actual_size = int(head.get("ContentLength") or 0)
+    expected_size = upload.bytes
+    if actual_size <= 0 or (expected_size is not None and actual_size != expected_size):
+        _mark_upload_failed(upload, "Uploaded file size does not match the requested size.")
+        db.commit()
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Uploaded file size does not match the selected file.",
+        )
+
+    expected_content_type = str((upload.upload_metadata or {}).get("content_type") or "")
+    actual_content_type = str(head.get("ContentType") or "")
+    if actual_content_type and actual_content_type.lower() != expected_content_type.lower():
+        _mark_upload_failed(upload, "Uploaded file content type does not match the requested type.")
+        db.commit()
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Uploaded file content type does not match the selected file.",
+        )
+
     upload.status = UploadStatus.READY.value
-    if head.get("ContentLength"):
-        upload.bytes = int(head["ContentLength"])
+    upload.bytes = actual_size
+    upload.upload_metadata = {
+        **(upload.upload_metadata or {}),
+        "error": None,
+    }
     db.commit()
     return _serialize(upload)
 
@@ -183,5 +254,11 @@ def _serialize(upload: Upload) -> UploadView:
         duration_s=upload.duration_s,
         sport=upload.sport,
         status=upload.status,
+        error=(upload.upload_metadata or {}).get("error"),
         created_at=upload.created_at.isoformat(),
     )
+
+
+def _mark_upload_failed(upload: Upload, error: str) -> None:
+    upload.status = UploadStatus.FAILED.value
+    upload.upload_metadata = {**(upload.upload_metadata or {}), "error": error}

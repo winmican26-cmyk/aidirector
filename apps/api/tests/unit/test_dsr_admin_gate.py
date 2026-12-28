@@ -8,12 +8,13 @@ every other tenant's data. It must require an admin-role claim.
 """
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
 from api.auth import AuthClaims
 from api.deps import require_claims
+from api.db import get_db
 
 
 def _client_as(role: str | None) -> TestClient:
@@ -23,6 +24,9 @@ def _client_as(role: str | None) -> TestClient:
     app.dependency_overrides[require_claims] = lambda: AuthClaims(
         user_id="user_1", tenant_id="tenant_1", email="a@b.com", role=role
     )
+    # Avoid requiring a configured DATABASE_URL in unit tests; the service
+    # itself is patched in the admin-permitted case.
+    app.dependency_overrides[get_db] = lambda: MagicMock()
     return TestClient(app, raise_server_exceptions=False)
 
 

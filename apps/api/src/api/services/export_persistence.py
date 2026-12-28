@@ -18,6 +18,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.models import (
@@ -43,7 +44,32 @@ def persist_export_artifact(
     status: ExportArtifactStatus = ExportArtifactStatus.UPLOADED,
     published_at: datetime | None = None,
 ) -> ExportArtifact:
-    """INSERT one exports row + emit EXPORT_CREATED."""
+    """Upsert one exports row + emit EXPORT_CREATED for a new identity."""
+    row = db.execute(
+        select(ExportArtifact).where(ExportArtifact.export_hash == inputs.export_hash)
+    ).scalar_one_or_none()
+    if row is not None:
+        row.tenant_id = inputs.tenant_id
+        row.render_output_id = inputs.render_output_id
+        row.platform = inputs.platform
+        row.export_version = inputs.export_version
+        row.content_hash = inputs.content_hash
+        row.content_bytes = inputs.content_bytes
+        row.filename = inputs.filename
+        row.storage_uri = inputs.storage_uri
+        row.artifact_metadata = inputs.artifact_metadata
+        if row.export_status == ExportArtifactStatus.FAILED.value:
+            transition(db, row, ExportArtifactStatus.RETRYING.value, reason="export_retry")
+            transition(db, row, ExportArtifactStatus.UPLOADING.value, reason="export_upload_started")
+            transition(db, row, ExportArtifactStatus.UPLOADED.value, reason="export_upload_completed")
+        elif row.export_status == ExportArtifactStatus.PENDING.value:
+            transition(db, row, ExportArtifactStatus.UPLOADING.value, reason="export_upload_started")
+            transition(db, row, ExportArtifactStatus.UPLOADED.value, reason="export_upload_completed")
+        elif row.export_status == ExportArtifactStatus.UPLOADING.value:
+            transition(db, row, ExportArtifactStatus.UPLOADED.value, reason="export_upload_completed")
+        db.flush()
+        return row
+
     row = ExportArtifact(
         id=inputs.export_id,
         tenant_id=inputs.tenant_id,

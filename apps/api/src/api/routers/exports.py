@@ -21,6 +21,8 @@ router = APIRouter(prefix="/exports", tags=["exports"])
 
 class ExportUrlResponse(BaseModel):
     url: str
+    preview_url: str | None = None
+    download_url: str | None = None
     expires_in_seconds: int = 3600
     render_output_id: str
     r2_key: str
@@ -83,6 +85,8 @@ def get_export_url(
         download_url = local_file.as_uri()
         return ExportUrlResponse(
             url=download_url,
+            preview_url=download_url,
+            download_url=download_url,
             expires_in_seconds=3600,
             render_output_id=str(render_output_id),
             r2_key=key_or_path,
@@ -117,7 +121,7 @@ def get_export_url(
         manifest = signer.sign_manifest(assertion)
 
         # Store .c2pa.json sidecar alongside the clip in R2
-        sidecar_key = key.rsplit(".", 1)[0] + ".c2pa.json"
+        sidecar_key = key_or_path.rsplit(".", 1)[0] + ".c2pa.json"
         import json
 
         sidecar_bytes = json.dumps(manifest.model_dump(mode="json"), indent=2).encode()
@@ -166,7 +170,9 @@ def get_export_url(
 
     return ExportUrlResponse(
         url=download_url,
+        preview_url=download_url,
+        download_url=download_url,
         expires_in_seconds=3600,
         render_output_id=str(render_output_id),
-        r2_key=key,
+        r2_key=key_or_path,
     )

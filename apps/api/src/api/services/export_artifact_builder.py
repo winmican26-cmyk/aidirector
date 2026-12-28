@@ -60,6 +60,8 @@ def build_export_artifact(
     local_source_path: Path,
     export_version: int = 1,
     container: str = "mp4",
+    export_id: uuid.UUID | None = None,
+    filename_override: str | None = None,
     extra_metadata: dict | None = None,
 ) -> ExportArtifactInputs:
     """Build canonical export identity from a freshly-rendered file.
@@ -72,7 +74,7 @@ def build_export_artifact(
     if not local_source_path.exists():
         raise FileNotFoundError(f"render output not on disk: {local_source_path}")
 
-    export_id = uuid.uuid4()
+    export_id = export_id or uuid.uuid4()
     content_hash = _sha256_file(local_source_path)
     content_bytes = local_source_path.stat().st_size
 
@@ -82,7 +84,7 @@ def build_export_artifact(
         f"{render_output.id}|{platform}|{export_version}".encode("utf-8")
     ).hexdigest()
 
-    filename = _deterministic_filename(
+    filename = filename_override or _deterministic_filename(
         tenant_slug=tenant_slug,
         candidate_id=candidate_id,
         platform=platform,

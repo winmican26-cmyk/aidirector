@@ -11,6 +11,12 @@
 
 import type { Endpoints } from "@/lib/api/endpoints";
 import type { UploadDispatchFn } from "@/stores/upload-queue";
+import { ApiError } from "@/lib/api/client";
+import { getVideoContentType } from "./upload-validation";
+
+export type ProcessUploadResult =
+  | { jobId: string; error?: never }
+  | { jobId: null; error: string };
 
 /**
  * Process one queue entry: presign → upload → complete → create job.
@@ -24,8 +30,9 @@ export async function processUpload(
   entryId: string,
   file: File,
   sport: string,
-  dispatch: UploadDispatchFn, summaryMinutes: number = 20,
-): Promise<string | null> {
+  dispatch: UploadDispatchFn,
+  summaryMinutes: number = 20,
+): Promise<ProcessUploadResult> {
   // ── 1. Presign ────────────────────────────────────────────────────────
   dispatch(entryId, { type: "PRESIGN_REQUESTED" });
 
@@ -33,14 +40,14 @@ export async function processUpload(
   try {
     presignResult = await endpoints.presignUpload({
       filename: file.name,
-      content_type: file.type || "video/mp4",
+      content_type: getVideoContentType(file),
       size_bytes: file.size,
       sport,
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Presign request failed";
+    const msg = errorMessage(err, "Could not prepare upload storage.");
     dispatch(entryId, { type: "PRESIGN_FAILED", error: msg });
-    return null;
+    return { jobId: null, error: msg };
   }
 
   dispatch(entryId, {
@@ -55,9 +62,9 @@ export async function processUpload(
       dispatch(entryId, { type: "UPLOAD_PROGRESS", bytesUploaded });
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "File upload failed";
+    const msg = errorMessage(err, "File upload failed.");
     dispatch(entryId, { type: "UPLOAD_FAILED", error: msg });
-    return null;
+    return { jobId: null, error: msg };
   }
 
   dispatch(entryId, { type: "UPLOAD_OK" });
@@ -66,9 +73,9 @@ export async function processUpload(
   try {
     await endpoints.completeUpload(presignResult.upload_id);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Complete upload failed";
+    const msg = errorMessage(err, "Could not verify the uploaded file.");
     dispatch(entryId, { type: "PIPELINE_FAILED", error: msg, stage: "uploaded" });
-    return null;
+    return { jobId: null, error: msg };
   }
 
   let job: Awaited<ReturnType<Endpoints["createJob"]>>;
@@ -78,15 +85,36 @@ export async function processUpload(
       intent: `analyze_summary_${summaryMinutes}`,
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Job creation failed";
+    const msg = errorMessage(err, "Could not start video processing.");
     dispatch(entryId, { type: "PIPELINE_FAILED", error: msg, stage: "uploaded" });
-    return null;
+    return { jobId: null, error: msg };
   }
 
   // Front-end pipeline states after this point are driven by backend
   // workers and reflected via job-event polling.
   dispatch(entryId, { type: "ANALYSIS_STARTED" });
-  return job.id;
+  return { jobId: job.id };
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    const body = error.body;
+    if (body && typeof body === "object" && "detail" in body) {
+      const detail = (body as { detail?: unknown }).detail;
+      if (typeof detail === "string" && detail.trim()) return detail;
+      if (Array.isArray(detail)) {
+        const messages = detail
+          .map((item) =>
+            item && typeof item === "object" && "msg" in item
+              ? String((item as { msg: unknown }).msg)
+              : "",
+          )
+          .filter(Boolean);
+        if (messages.length) return messages.join("; ");
+      }
+    }
+  }
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 /**
@@ -101,7 +129,8 @@ function uploadFileWithProgress(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url, true);
-    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.timeout = 14 * 60 * 1000;
+    xhr.setRequestHeader("Content-Type", getVideoContentType(file));
 
     xhr.upload.onprogress = (event: ProgressEvent) => {
       if (event.lengthComputable) {
@@ -119,6 +148,7 @@ function uploadFileWithProgress(
 
     xhr.onerror = () => reject(new Error("Network error during upload"));
     xhr.onabort = () => reject(new Error("Upload aborted"));
+    xhr.ontimeout = () => reject(new Error("Upload timed out before it completed. Please retry."));
 
     xhr.send(file);
   });

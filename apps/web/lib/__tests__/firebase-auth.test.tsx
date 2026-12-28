@@ -11,7 +11,7 @@ const mockState = vi.hoisted(() => {
 
   return {
     authCallback: null as ((user: unknown) => void) | null,
-    signInWithPopup: vi.fn().mockResolvedValue({}),
+    signInWithRedirect: vi.fn().mockResolvedValue(undefined),
     signOut: vi.fn().mockResolvedValue(undefined),
     unsubscribe: vi.fn(),
   };
@@ -25,11 +25,12 @@ vi.mock("firebase/app", () => ({
 vi.mock("firebase/auth", () => ({
   GoogleAuthProvider: vi.fn(),
   getAuth: vi.fn(() => ({ app: {} })),
+  getRedirectResult: vi.fn().mockResolvedValue(null),
   onAuthStateChanged: vi.fn((_auth, cb: (user: unknown) => void) => {
     mockState.authCallback = cb;
     return mockState.unsubscribe;
   }),
-  signInWithPopup: mockState.signInWithPopup,
+  signInWithRedirect: mockState.signInWithRedirect,
   signOut: mockState.signOut,
 }));
 
@@ -45,7 +46,7 @@ import {
 describe("firebase-auth", () => {
   beforeEach(() => {
     mockState.authCallback = null;
-    mockState.signInWithPopup.mockClear();
+    mockState.signInWithRedirect.mockClear();
     mockState.signOut.mockClear();
   });
 
@@ -72,7 +73,7 @@ describe("firebase-auth", () => {
 
     fireEvent.click(btn);
     await waitFor(() => {
-      expect(mockState.signInWithPopup).toHaveBeenCalledTimes(1);
+      expect(mockState.signInWithRedirect).toHaveBeenCalledTimes(1);
     });
   });
 

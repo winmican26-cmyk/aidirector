@@ -37,6 +37,13 @@ export interface CreateJobInput {
   cost_budget_cents?: number;
 }
 
+export interface JobReplay {
+  original_job_id: string;
+  new_job_id: string;
+  status: string;
+  message: string;
+}
+
 export interface DirectorPlanEnvelope {
   id: string;
   job_id: string;
@@ -76,7 +83,13 @@ export class Endpoints {
   }
 
   // --- Director plans ---------------------------------------------------
-  replayJob(jobId: string) { return this.client.post<Job>(`/api/jobs/${jobId}/replay`, {}); }  getDirectorPlan(jobId: string) {
+  replayJob(jobId: string) {
+    return this.client.post<JobReplay>(`/api/jobs/${jobId}/replay`, {});
+  }
+  retryJob(jobId: string) {
+    return this.client.post<Job>(`/api/jobs/${jobId}/retry`, {});
+  }
+  getDirectorPlan(jobId: string) {
     return this.client.get<DirectorPlanEnvelope>(`/api/jobs/${jobId}/director-plan`);
   }
   saveDirectorPlan(jobId: string, plan: DirectorPlan) {

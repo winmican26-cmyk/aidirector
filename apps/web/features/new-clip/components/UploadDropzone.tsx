@@ -4,6 +4,7 @@ import { useRef, useState, useCallback, type DragEvent } from "react";
 import { motion } from "framer-motion";
 import { AppIcon } from "@/features/design-system";
 import { cn } from "@/features/design-system/utils/cn";
+import { getVideoValidationError } from "@/services/upload-validation";
 
 interface UploadDropzoneProps {
   onFileSelected: (file: File | null) => void;
@@ -27,14 +28,15 @@ interface UploadDropzoneProps {
 export function UploadDropzone({ onFileSelected, file }: UploadDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   const handleFiles = useCallback(
     (files: FileList | null) => {
       if (!files || files.length === 0) return;
       const f = files[0];
-      if (f.type.startsWith("video/")) {
-        onFileSelected(f);
-      }
+      const error = getVideoValidationError(f);
+      setValidationError(error);
+      if (!error) onFileSelected(f);
     },
     [onFileSelected],
   );
@@ -81,8 +83,16 @@ export function UploadDropzone({ onFileSelected, file }: UploadDropzoneProps) {
         className="sr-only"
         aria-hidden="true"
         tabIndex={-1}
-        onChange={(e) => handleFiles(e.target.files)}
+        onChange={(e) => {
+          handleFiles(e.target.files);
+          e.currentTarget.value = "";
+        }}
       />
+      {validationError && (
+        <p role="alert" className="mb-3 text-sm text-[color:var(--color-status-failed)]">
+          {validationError}
+        </p>
+      )}
 
       {file ? (
         /* Selected file state */

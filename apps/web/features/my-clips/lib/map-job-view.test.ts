@@ -43,6 +43,69 @@ describe("mapJobViewToClips", () => {
     expect(clips[0].platforms).toContain("tiktok");
     expect(clips[0].platforms).toContain("instagram_reels");
   });
+
+  it("uses the signed preview URL from the persisted export", () => {
+    const withPreviewUrl = {
+      ...view,
+      render_outputs: view.render_outputs.map((output, index) =>
+        index === 0 ? { ...output, preview_url: "https://media.example/clip.mp4" } : output,
+      ),
+    };
+    const clip = mapJobViewToClips(withPreviewUrl).find(
+      (item) => item.id === view.candidates[0].id,
+    );
+    expect(clip?.videoUrl).toBe("https://media.example/clip.mp4");
+  });
+
+  it("labels fallback detection and deterministic fallback selection", () => {
+    const fallbackView = {
+      ...view,
+      candidates: view.candidates.map((candidate, index) =>
+        index === 0
+          ? {
+              ...candidate,
+              scores: {
+                ...candidate.scores,
+                detection_source: "fallback",
+                detection_fallback_reason: "primary detector unavailable",
+                selection_source: "deterministic_fallback",
+              },
+            }
+          : candidate,
+      ),
+    };
+    const clip = mapJobViewToClips(fallbackView)[0];
+    expect(clip.fallbackLabel).toBe("Fallback detection · fallback");
+    expect(clip.fallbackReason).toBe("primary detector unavailable");
+  });
+
+  it("does not mistake the long-form match summary for a candidate clip", () => {
+    const withSummary = {
+      ...view,
+      render_jobs: [
+        ...view.render_jobs,
+        { ...view.render_jobs[0], id: "summary-job", platform: "long_form" },
+      ],
+      render_outputs: [
+        ...view.render_outputs,
+        { ...view.render_outputs[0], id: "summary-output", render_job_id: "summary-job" },
+      ],
+      exports: [
+        ...view.exports,
+        {
+          ...view.exports[0],
+          id: "summary-export",
+          render_output_id: "summary-output",
+          platform: "long_form",
+        },
+      ],
+    };
+    const candidateId = view.candidates[0].id;
+    expect(findExportLinkForCandidate(withSummary, candidateId)?.renderOutputId).toBe(
+      view.render_outputs[0].id,
+    );
+    expect(mapJobViewToClips(withSummary)[0].platforms).not.toContain("long_form");
+  });
 });
 
 describe("mapJobViewToProject", () => {

@@ -30,7 +30,17 @@ from sqlalchemy import select
 import sentry_sdk
 
 from api.db import SessionLocal
-from api.models import Job, DirectorPlan as DirectorPlanRow, Upload
+from api.models import (
+    DirectorPlan as DirectorPlanRow,
+    ExportArtifact,
+    Job,
+    JobStatus,
+    RenderJob,
+    RenderJobStatus,
+    RenderOutput,
+    Upload,
+    UsageEventType,
+)
 from api.schemas.director_plan import DirectorPlan as DirectorPlanContract
 from api.schemas.provenance_manifest import RenderAssertion
 from api.schemas.render_manifest import RenderManifest
@@ -39,10 +49,13 @@ from api.services.intel.render_plan_adapter import render_clip, RenderExecutionR
 from api.services.provenance import ProvSigner, assertion_from_manifest
 from api.services.render_manifest_builder import build_manifests, ManifestBuildResult
 from api.services.render_output_persistence import (
-    complete_render_job,
     fail_render_job,
+    persist_render_export,
     start_render_job,
 )
+from api.services.state_transitions import transition
+from api.services.usage_events import emit_usage_event
+from workers.job_callbacks import mark_job_retrying
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +66,87 @@ _MAX_PARALLEL_RENDERS = 6
 
 
 def execute_render_job(payload: dict) -> dict:
+    """Run a render batch and leave retry/failure state visible to API clients."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="aidirector_source_") as source_dir:
+            return _execute_render_job(_prepare_source_payload(payload, Path(source_dir)))
+    except Exception as exc:
+        mark_job_retrying(str(payload["job_id"]), str(exc))
+        raise
+
+
+def _prepare_source_payload(payload: dict, source_dir: Path) -> dict:
+    """Make an uploaded R2 object available as a local ffmpeg input."""
+    from urllib.parse import unquote, urlparse
+
+    source_uri = str(payload["source_uri"])
+    prepared = dict(payload)
+    if prepared.get("source_path"):
+        source_path = Path(prepared["source_path"])
+        if not source_path.is_file():
+            raise FileNotFoundError(f"render source file not found: {source_path}")
+        prepared["source_uri"] = str(source_path)
+        return prepared
+
+    if source_uri.startswith("local://"):
+        source_path = Path(unquote(source_uri.removeprefix("local://")))
+        if not source_path.is_file():
+            raise FileNotFoundError(f"render source file not found: {source_path}")
+        prepared["source_path"] = str(source_path)
+        prepared["source_uri"] = str(source_path)
+        return prepared
+
+    parsed = urlparse(source_uri)
+    if parsed.scheme in {"http", "https"}:
+        return prepared
+    if parsed.scheme == "file":
+        source_path = Path(unquote(parsed.path))
+        if not source_path.is_file():
+            raise FileNotFoundError(f"render source file not found: {source_path}")
+        prepared["source_path"] = str(source_path)
+        prepared["source_uri"] = str(source_path)
+        return prepared
+    if not parsed.scheme and Path(source_uri).is_file():
+        source_path = Path(source_uri)
+        prepared["source_path"] = str(source_path)
+        prepared["source_uri"] = str(source_path)
+        return prepared
+
+    from api.config import get_settings
+
+    settings = get_settings()
+    if not (
+        settings.r2_account_id
+        and settings.r2_access_key_id
+        and settings.r2_secret_access_key
+        and settings.r2_bucket
+    ):
+        raise RuntimeError("R2 is not configured; cannot fetch the render source")
+
+    if source_uri.startswith("r2://"):
+        bucket, _, key = source_uri.removeprefix("r2://").partition("/")
+        if not bucket or not key:
+            raise ValueError(f"Invalid R2 source URI: {source_uri}")
+    else:
+        bucket, key = settings.r2_bucket, source_uri
+    source_path = source_dir / (Path(key).name or "source.mp4")
+    import boto3
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=f"https://{settings.r2_account_id}.r2.cloudflarestorage.com",
+        aws_access_key_id=settings.r2_access_key_id,
+        aws_secret_access_key=settings.r2_secret_access_key,
+    )
+    client.download_file(bucket, key, str(source_path))
+    if not source_path.is_file() or source_path.stat().st_size <= 0:
+        raise RuntimeError(f"R2 returned an empty render source for key {key}")
+    prepared["source_path"] = str(source_path)
+    prepared["source_uri"] = str(source_path)
+    return prepared
+
+
+def _execute_render_job(payload: dict) -> dict:
     """Entry point for RQ. `payload` matches the contract in the module docstring."""
     from api.config import get_settings
 
@@ -80,6 +174,14 @@ def execute_render_job(payload: dict) -> dict:
         job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
         if job is None:
             raise ValueError(f"Job {job_id} not found")
+        if job.status == JobStatus.SUCCEEDED.value:
+            return {"job_id": str(job_id), "status": "succeeded", "already_complete": True}
+        if job.status in {JobStatus.FAILED.value, JobStatus.CANCELLED.value}:
+            raise RuntimeError(f"cannot render terminal job status {job.status}")
+        transition(db, job, JobStatus.RUNNING.value, reason="render_batch_started")
+        job.error = None
+        job.finished_at = None
+        db.commit()
 
         plan_row = db.execute(
             select(DirectorPlanRow)
@@ -122,31 +224,98 @@ def execute_render_job(payload: dict) -> dict:
             len(build_result.manifests),
             len(build_result.unrenderable),
         )
+        if not build_result.manifests:
+            reasons = "; ".join(reason.message for _, _, reason in build_result.unrenderable)
+            raise RuntimeError(
+                f"No renderable manifests for job {job_id_str}"
+                + (f": {reasons}" if reasons else "")
+            )
+
+        # Use stable render identities across RQ retries; a new job's candidate
+        # IDs naturally isolate its outputs from earlier runs.
+        stable_manifests = tuple(
+            manifest.model_copy(
+                update={
+                    "render_job_id": str(
+                        uuid.uuid5(
+                            job.id,
+                            "|".join(
+                                (
+                                    manifest.candidate_id,
+                                    manifest.platform,
+                                    manifest.render_style,
+                                    str(getattr(plan, "version", "1")),
+                                )
+                            ),
+                        )
+                    )
+                }
+            )
+            for manifest in build_result.manifests
+        )
+        build_result = ManifestBuildResult(
+            manifests=stable_manifests,
+            unrenderable=build_result.unrenderable,
+        )
 
         # Check idempotency for each manifest (sequential — fast DB lookups)
         idem_keys: list[str | None] = []
         for manifest in build_result.manifests:
             ik = render_idempotency_key(
                 candidate_id=manifest.candidate_id,
-                variant_id=manifest.render_job_id,
+                variant_id=manifest.platform,
                 render_style=manifest.render_style,
                 plan_version=plan.version if hasattr(plan, "version") else "1",
             )
             existing = claim_render(db, idempotency_key=ik)
             if existing is not None:
-                log.info("render_worker: idempotency replay render_job=%s", existing.id)
-                base_results.append(
-                    {
-                        "render_job_id": str(existing.id),
-                        "candidate_id": manifest.candidate_id,
-                        "status": "replayed",
-                        "elapsed_seconds": 0.0,
-                        "error": None,
-                    }
-                )
-                idem_keys.append(None)  # skip this manifest
+                if existing.status == RenderJobStatus.SUCCEEDED.value:
+                    output = db.execute(
+                        select(RenderOutput).where(RenderOutput.render_job_id == existing.id)
+                    ).scalar_one_or_none()
+                    export = (
+                        db.execute(
+                            select(ExportArtifact).where(
+                                ExportArtifact.render_output_id == output.id,
+                                ExportArtifact.export_status.in_(("uploaded", "published")),
+                            )
+                        ).scalar_one_or_none()
+                        if output is not None
+                        else None
+                    )
+                    if output is None or export is None:
+                        transition(
+                            db,
+                            existing,
+                            RenderJobStatus.RETRYING.value,
+                            reason="render_export_missing",
+                        )
+                        transition(
+                            db,
+                            existing,
+                            RenderJobStatus.RENDERING.value,
+                            reason="render_export_recovery_started",
+                        )
+                        existing.finished_at = None
+                        existing.error = None
+                        idem_keys.append(ik)
+                    else:
+                        log.info("render_worker: idempotency replay render_job=%s", existing.id)
+                        base_results.append(
+                            {
+                                "render_job_id": str(existing.id),
+                                "candidate_id": manifest.candidate_id,
+                                "status": "replayed",
+                                "elapsed_seconds": 0.0,
+                                "error": None,
+                            }
+                        )
+                        idem_keys.append(None)
+                else:
+                    idem_keys.append(ik)
             else:
                 idem_keys.append(ik)
+        db.commit()
 
     # Filter to manifests that need actual rendering
     pending_manifests: list[RenderManifest] = []
@@ -157,6 +326,7 @@ def execute_render_job(payload: dict) -> dict:
             pending_keys.append(ik)
 
     if not pending_manifests:
+        _complete_job(job_id, total_renders=len(build_result.manifests))
         return {"job_id": job_id_str, "renders": base_results, "parallel": False}
 
     # ------------------------------------------------------------------
@@ -205,9 +375,17 @@ def execute_render_job(payload: dict) -> dict:
 
         for manifest, ik in zip(pending_manifests, pending_keys):
             task = next(
-                (t for t in render_tasks if t["candidate_id"] == manifest.candidate_id), None
+                (t for t in render_tasks if t["render_job_id"] == manifest.render_job_id), None
             )
             if task is None:
+                task = {
+                    "render_job_id": manifest.render_job_id,
+                    "candidate_id": manifest.candidate_id,
+                    "status": "failed",
+                    "error": "render task produced no result",
+                }
+                render_tasks.append(task)
+                completed_results.append(task)
                 continue
 
             if task["status"] == "replayed":
@@ -237,47 +415,43 @@ def execute_render_job(payload: dict) -> dict:
             )
 
             if result.status == "succeeded" and result.output_path:
-                # Upload rendered file to R2 (or local mirror in dev).
-                # This is what makes clips downloadable — without it the file
-                # sits in a tmp dir on the worker container and is lost when
-                # the container exits, leaving a dead local:// URI in the DB.
-                from pathlib import Path as _Path
-                from api.services import r2 as r2_svc
-                from api.services.r2 import render_key as _render_key
-
-                real_storage_uri = f"local://{result.output_path}"  # safe fallback
                 try:
-                    _r2_object_key = _render_key(
-                        str(job.tenant_id),
-                        manifest.render_job_id,
-                        manifest.output_filename,
+                    persist_render_export(
+                        db,
+                        job=job,
+                        render_job=render_job_row,
+                        candidate_id=uuid.UUID(manifest.candidate_id),
+                        platform=manifest.platform,
+                        aspect_ratio=manifest.aspect_ratio,
+                        duration_s=result.duration_s,
+                        content_bytes=result.bytes or Path(result.output_path).stat().st_size,
+                        local_path=Path(result.output_path),
+                        output_metadata={
+                            "renderer": manifest.renderer,
+                            "format": manifest.output_container,
+                        },
+                        manifest=manifest,
+                        result=result,
                     )
-                    upload_result = r2_svc.put_local_file(
-                        _Path(result.output_path), _r2_object_key
+                except Exception as persist_exc:
+                    db.rollback()
+                    failed_row = db.execute(
+                        select(RenderJob).where(RenderJob.id == render_job_row.id)
+                    ).scalar_one()
+                    failed_result = result.model_copy(
+                        update={"status": "failed", "error": f"export persistence failed: {persist_exc}"}
                     )
-                    real_storage_uri = upload_result.storage_uri
-                    log.info(
-                        "render_worker: uploaded candidate=%s to storage uri=%s bytes=%d",
-                        manifest.candidate_id,
-                        real_storage_uri,
-                        upload_result.bytes,
+                    fail_render_job(
+                        db,
+                        job=job,
+                        render_job=failed_row,
+                        manifest=manifest,
+                        result=failed_result,
                     )
-                except Exception as upload_exc:
-                    log.error(
-                        "render_worker: R2 upload failed for candidate=%s — "
-                        "clip will not be downloadable: %s",
-                        manifest.candidate_id,
-                        upload_exc,
-                    )
-
-                complete_render_job(
-                    db,
-                    job=job,
-                    render_job=render_job_row,
-                    manifest=manifest,
-                    result=result,
-                    r2_key=real_storage_uri,
-                )
+                    db.commit()
+                    raise RuntimeError(
+                        f"Failed to persist rendered export for candidate {manifest.candidate_id}"
+                    ) from persist_exc
                 log.info(
                     "render_worker: candidate=%s status=succeeded elapsed=%.1fs",
                     manifest.candidate_id,
@@ -311,6 +485,17 @@ def execute_render_job(payload: dict) -> dict:
         completed_results=completed_results,
     )
 
+    failed = [task for task in completed_results if task.get("status") == "failed"]
+    if failed:
+        raise RuntimeError(
+            f"{len(failed)} clip render(s) failed for job {job_id_str}: "
+            + "; ".join(
+                f"{item.get('candidate_id')}: {item.get('error') or 'render failed'}"
+                for item in failed
+            )
+        )
+
+    _complete_job(job_id, total_renders=len(build_result.manifests))
     return {
         "job_id": job_id_str,
         "renders": base_results + completed_results,
@@ -318,6 +503,46 @@ def execute_render_job(payload: dict) -> dict:
         "total_renders": len(build_result.manifests),
         "parallel_count": len(pending_manifests),
     }
+
+
+def _complete_job(job_id: uuid.UUID, *, total_renders: int) -> None:
+    with SessionLocal() as db:
+        job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+        if job is None:
+            raise ValueError(f"Job {job_id} not found while finalizing render batch")
+        if job.status != JobStatus.SUCCEEDED.value:
+            transition(db, job, JobStatus.SUCCEEDED.value, reason="render_batch_complete")
+            job.error = None
+            job.finished_at = datetime.now(timezone.utc)
+            emit_usage_event(
+                db,
+                tenant_id=job.tenant_id,
+                upload_id=job.upload_id,
+                job_id=job.id,
+                event_type=UsageEventType.ANALYSIS_COMPLETED,
+                quantity=float(total_renders),
+                unit="rendered_clips",
+                metadata={"render_count": total_renders},
+            )
+        db.commit()
+        try:
+            from api.services.webhook_delivery import deliver_webhook_event
+
+            deliver_webhook_event(
+                db,
+                tenant_id=job.tenant_id,
+                event_type="job.completed",
+                payload={
+                    "event": "job.completed",
+                    "job_id": str(job.id),
+                    "upload_id": str(job.upload_id),
+                    "status": JobStatus.SUCCEEDED.value,
+                    "render_count": total_renders,
+                },
+            )
+            db.commit()
+        except Exception:
+            log.exception("render_worker: completed webhook delivery failed job=%s", job_id)
 
 
 def _render_one_manifest(

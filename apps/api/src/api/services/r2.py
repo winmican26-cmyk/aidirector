@@ -26,10 +26,12 @@ Phase 10 additions:
 
 from __future__ import annotations
 
+import mimetypes
 import shutil
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import quote
 
 from api.config import get_settings
 
@@ -126,7 +128,13 @@ def parse_storage_uri(uri: str) -> tuple[str, str]:
 # --- Transport (mode-dispatched) -------------------------------------------
 
 
-def put_local_file(local_path: Path, key: str, *, verify: bool = True) -> UploadResult:
+def put_local_file(
+    local_path: Path,
+    key: str,
+    *,
+    verify: bool = True,
+    content_type: str | None = None,
+) -> UploadResult:
     """Upload a local file to storage; return what landed where.
 
     Phase 10:
@@ -145,8 +153,12 @@ def put_local_file(local_path: Path, key: str, *, verify: bool = True) -> Upload
     if is_r2_configured():
         s = get_settings()
         client = _client()
+        resolved_content_type = content_type or mimetypes.guess_type(local_path.name)[0]
         with local_path.open("rb") as f:
-            client.put_object(Bucket=s.r2_bucket, Key=key, Body=f)
+            put_args = {"Bucket": s.r2_bucket, "Key": key, "Body": f}
+            if resolved_content_type:
+                put_args["ContentType"] = resolved_content_type
+            client.put_object(**put_args)
         verified = True
         if verify:
             head = client.head_object(Bucket=s.r2_bucket, Key=key)
@@ -215,6 +227,21 @@ def signed_get_url(key: str, *, expires_s: int = 3600) -> str:
         Params={"Bucket": s.r2_bucket, "Key": key},
         ExpiresIn=expires_s,
     )
+
+
+def storage_url(storage_uri: str, *, expires_s: int = 3600) -> str | None:
+    """Resolve a persisted storage URI to a browser-usable preview URL."""
+    scheme, key_or_path = parse_storage_uri(storage_uri)
+    if scheme == "local":
+        local_path = Path(key_or_path)
+        return local_path.as_uri() if local_path.exists() else None
+
+    settings = get_settings()
+    if settings.r2_public_base_url:
+        return f"{settings.r2_public_base_url.rstrip('/')}/{quote(key_or_path, safe='/')}"
+    if not is_r2_configured():
+        return None
+    return signed_get_url(key_or_path, expires_s=expires_s)
 
 
 def delete_object(key: str) -> bool:

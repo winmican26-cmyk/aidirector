@@ -83,6 +83,11 @@ export const PreviewPanel = memo(function PreviewPanel({
               <AppIcon name="play" size="2xl" className="text-[color:var(--color-text-muted)] mx-auto mb-2" />
               <span className="text-xs font-medium text-[color:var(--color-text-tertiary)]">Preview unavailable</span>
             </div>
+            {clip.fallbackLabel && (
+              <p role="note" className="mb-4 text-sm text-amber-300">
+                {clip.fallbackLabel}{clip.fallbackReason ? `: ${clip.fallbackReason}` : ""}
+              </p>
+            )}
           </div>
         )}
       </div>

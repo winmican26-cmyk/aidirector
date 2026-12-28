@@ -7,7 +7,9 @@
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Surface } from "@/design-system/Surface";
 import { Button } from "@/design-system/Button";
-import type { PipelineStage } from "@/lib/api";import { useState } from "react";import { useApi } from "@/lib/api/runtime";
+import type { PipelineStage } from "@/lib/api";
+import { useState } from "react";
+import { useApi } from "@/lib/api/runtime";
 
 interface PipelineErrorCardProps {
   /** The job ID for retry navigation. */
@@ -18,7 +20,25 @@ interface PipelineErrorCardProps {
   errorMessage?: string | null;
 }
 
-export function PipelineErrorCard({ jobId, failedStage, errorMessage }: PipelineErrorCardProps) { const { endpoints } = useApi(); const [retrying, setRetrying] = useState(false); const onRetry = async () => { setRetrying(true); try { if (!endpoints) throw new Error("API unavailable"); const job = await endpoints.replayJob(jobId); window.location.href = `/app/processing?job_id=${(job as unknown as {new_job_id?: string})?.new_job_id ?? (job as unknown as { job_id?: string }).job_id ?? job.id}`; } catch { setRetrying(false); } };
+export function PipelineErrorCard({ jobId, failedStage, errorMessage }: PipelineErrorCardProps) {
+  const { endpoints } = useApi();
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const onRetry = async () => {
+    if (!endpoints) {
+      setRetryError("Processing API is unavailable. Please try again later.");
+      return;
+    }
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      await endpoints.retryJob(jobId);
+      window.location.href = `/app/processing?job_id=${encodeURIComponent(jobId)}`;
+    } catch (error) {
+      setRetryError(error instanceof Error ? error.message : "Could not retry processing.");
+      setRetrying(false);
+    }
+  };
   return (
     <Surface variant="card" className="border-[color:var(--color-status-failed)]/30">
       <div className="flex items-start gap-4">
@@ -39,13 +59,12 @@ export function PipelineErrorCard({ jobId, failedStage, errorMessage }: Pipeline
               {errorMessage}
             </p>
           )}
+          {retryError && <p role="alert" className="text-xs text-[color:var(--color-status-failed)]">{retryError}</p>}
           <div className="flex items-center gap-2 mt-3">
-            <a href="#" onClick={(e) => { e.preventDefault(); void onRetry(); }} aria-disabled={retrying}> 
-              <Button variant="primary" size="sm">
-                <RefreshCw className="h-3.5 w-3.5" />
-                Retry pipeline
-              </Button>
-            </a>
+            <Button variant="primary" size="sm" onClick={() => void onRetry()} disabled={retrying}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              {retrying ? "Retrying..." : "Retry pipeline"}
+            </Button>
             <a href="/app/upload">
               <Button variant="ghost" size="sm">
                 Upload a new match

@@ -9,9 +9,9 @@ Why this exists:
   - **No illegal transitions.** `succeeded → running` is a sign of a
     duplicate-worker race or replay bug. We reject it at the boundary
     instead of silently corrupting state.
-  - **Terminal-state protection.** Once a job is `succeeded` or
-    `cancelled`, nothing reopens it. Retries restart from `failed`, which
-    moves through `retrying → running` so the audit trail is explicit.
+  - **Terminal-state protection.** Cancelled jobs never reopen. A
+    succeeded job is reopened only by the API's missing-export recovery
+    guard; failed jobs move through `retrying → running`.
   - **Audit trail.** Every accepted transition is logged via
     `operational_audit` (see usage_events extension). Every rejected
     transition emits `TRANSITION_REJECTED`, never silently dropped.
@@ -88,11 +88,17 @@ class IllegalTransition(RuntimeError):
 
 
 JOB_TRANSITIONS: dict[str, frozenset[str]] = {
-    JobStatus.QUEUED.value: frozenset({JobStatus.RUNNING.value, JobStatus.FAILED.value}),
-    JobStatus.RUNNING.value: frozenset({JobStatus.SUCCEEDED.value, JobStatus.FAILED.value}),
+    JobStatus.QUEUED.value: frozenset(
+        {JobStatus.RUNNING.value, JobStatus.RETRYING.value, JobStatus.FAILED.value}
+    ),
+    JobStatus.RUNNING.value: frozenset(
+        {JobStatus.SUCCEEDED.value, JobStatus.FAILED.value, JobStatus.RETRYING.value}
+    ),
     JobStatus.FAILED.value: frozenset({"retrying"}),
     "retrying": frozenset({JobStatus.RUNNING.value, JobStatus.FAILED.value}),
-    JobStatus.SUCCEEDED.value: frozenset(),  # terminal
+    # A succeeded job can only be reopened through the API recovery route
+    # after its expected exports have been verified as missing.
+    JobStatus.SUCCEEDED.value: frozenset({JobStatus.RETRYING.value}),
     JobStatus.CANCELLED.value: frozenset(),  # terminal
 }
 
@@ -106,7 +112,7 @@ RENDER_JOB_TRANSITIONS: dict[str, frozenset[str]] = {
     ),
     RenderJobStatus.FAILED.value: frozenset({"retrying"}),
     "retrying": frozenset({RenderJobStatus.RENDERING.value, RenderJobStatus.FAILED.value}),
-    RenderJobStatus.SUCCEEDED.value: frozenset(),  # terminal
+    RenderJobStatus.SUCCEEDED.value: frozenset({RenderJobStatus.RETRYING.value}),
 }
 
 

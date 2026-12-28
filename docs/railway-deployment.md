@@ -12,7 +12,7 @@ service's Settings, or add current `railway.toml` files later.
 |---|---|---|---|---|
 | Web | Root directory `/`; Dockerfile `apps/web/Dockerfile` | Docker build; pass Firebase and API `NEXT_PUBLIC_*` variables at build time | Dockerfile default (`node server.js`) | `GET /` |
 | API | Root directory `/`; Dockerfile `apps/api/Dockerfile` | Docker build | Dockerfile default (uses Railway `$PORT`) | `GET /health` |
-| Worker | Root directory `/`; Dockerfile `apps/api/Dockerfile` | Docker build | `sh -c 'exec rq worker --url "$REDIS_URL" q:render-cpu q:cv q:llm q:export'` | Worker logs and Redis connectivity |
+| Worker | Root directory `/`; Dockerfile `apps/api/Dockerfile` | Docker build | `/app/start-worker.sh` | Worker logs and Redis connectivity |
 
 Set `RUN_MIGRATIONS=true` on the API service only. Its Docker entrypoint runs
 `alembic upgrade head` before starting the API. Leave it unset on the Worker so
@@ -123,7 +123,15 @@ After Railway assigns the Web and API domains:
 3. Set the four Firebase `NEXT_PUBLIC_*` values on Web. Set `FIREBASE_PROJECT_ID` on API and Worker.
 4. Set API `ALLOWED_ORIGINS` to a JSON array with the Web origin and `APP_BASE_URL` to that same Web origin.
 5. Set Web `NEXT_PUBLIC_API_URL` to the API's HTTPS public URL.
-6. Add the Railway Web origin to the R2 bucket CORS policy for `PUT` and `Content-Type`.
+6. Configure R2 bucket CORS with the exact Railway Web origin in `AllowedOrigins`,
+   methods `PUT`, `GET`, and `HEAD`, and `Content-Type` in `AllowedHeaders`.
+   Expose `ETag`, `Content-Length`, and `Content-Type` for browser upload and
+   preview/download requests.
+
+The worker and API both require `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+`R2_SECRET_ACCESS_KEY`, and `R2_BUCKET`. `R2_PUBLIC_BASE_URL` is optional; when
+unset, the API issues time-limited signed preview/download URLs. The Worker
+must share `DATABASE_URL` and `REDIS_URL` with the API.
 
 ## E2E
 

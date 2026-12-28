@@ -8,6 +8,7 @@ import { PollingTransport, type JobEvent } from "@/services/job-events";
 import { useApi } from "@/lib/api/runtime";
 import type { JobStatus } from "@/lib/api";
 import { PageContainer, Card, Typography, Button, ProgressIndicator, AppIcon } from "@/features/design-system";
+import { ApiError } from "@/lib/api/client";
 
 const ACTIVITY_MESSAGES = [
   "Watching your video",
@@ -40,6 +41,10 @@ export default function ProcessingPage() {
   const { endpoints, mode } = useApi();
   const jobId = searchParams.get("job_id");
   const [status, setStatus] = useState<JobStatus | null>(null);
+  const [jobError, setJobError] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [pollVersion, setPollVersion] = useState(0);
   const [connectionError, setConnectionError] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [activityIndex, setActivityIndex] = useState(0);
@@ -61,6 +66,7 @@ export default function ProcessingPage() {
       }
       setConnectionError(false);
       const nextStatus = event.type === "events" ? event.events.status : event.view.job.status;
+      setJobError(event.type === "events" ? event.events.error : event.view.job.error);
       setStatus(nextStatus);
       if (nextStatus === "succeeded" && !completedTracked.current) {
         completedTracked.current = true;
@@ -68,7 +74,7 @@ export default function ProcessingPage() {
       }
     });
     return () => { mountedRef.current = false; unsubscribe(); };
-  }, [endpoints, jobId, mode]);
+  }, [endpoints, jobId, mode, pollVersion]);
 
   useEffect(() => {
     if (!jobId || !status || TERMINAL.has(status)) return;
@@ -94,6 +100,28 @@ export default function ProcessingPage() {
   }, []);
 
   const goToUpload = useCallback(() => router.push("/app/upload"), [router]);
+  const retryJob = useCallback(async () => {
+    if (!jobId || !endpoints) return;
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      const job = await endpoints.retryJob(jobId);
+      setStatus(job.status);
+      setJobError(job.error);
+      setPollVersion((value) => value + 1);
+    } catch (error) {
+      const body = error instanceof ApiError ? error.body : null;
+      const detail =
+        body && typeof body === "object" && "detail" in body && typeof body.detail === "string"
+          ? body.detail
+          : error instanceof Error
+            ? error.message
+            : "Could not retry processing.";
+      setRetryError(detail);
+    } finally {
+      setRetrying(false);
+    }
+  }, [endpoints, jobId]);
   const copy = status ? statusCopy[status] : null;
   const missingJob = !jobId;
   const unavailable = mode !== "live" || !endpoints;
@@ -121,7 +149,9 @@ export default function ProcessingPage() {
             {missingJob ? "This page needs a processing job ID." : unavailable ? "Live processing is unavailable in fixture mode." : "We could not reach the job event endpoint. We will not report success until it reconnects."}
           </div>
         )}
-        {terminalFailure && <div role="alert" className="mt-4 rounded-xl border border-[color:var(--color-status-failed)]/30 bg-[color:var(--color-status-failed)]/10 px-4 py-3 text-sm text-[color:var(--color-status-failed)]">{copy?.detail}</div>}
+        {terminalFailure && <div role="alert" className="mt-4 rounded-xl border border-[color:var(--color-status-failed)]/30 bg-[color:var(--color-status-failed)]/10 px-4 py-3 text-sm text-[color:var(--color-status-failed)]">{jobError || copy?.detail}</div>}
+        {status === "retrying" && jobError && <div role="status" className="mt-4 rounded-xl border border-[color:var(--color-status-warning)]/30 bg-[color:var(--color-status-warning)]/10 px-4 py-3 text-sm text-[color:var(--color-status-warning)]">Retry in progress: {jobError}</div>}
+        {retryError && <div role="alert" className="mt-4 rounded-xl border border-[color:var(--color-status-failed)]/30 bg-[color:var(--color-status-failed)]/10 px-4 py-3 text-sm text-[color:var(--color-status-failed)]">{retryError}</div>}
         {showTimeout && !TERMINAL.has(status ?? "queued") && <div role="alert" className="mt-4 rounded-xl border border-[color:var(--color-status-warning)]/30 bg-[color:var(--color-status-warning)]/10 px-4 py-3 text-sm text-[color:var(--color-status-warning)]">Taking longer than expected. The backend job is still not complete.</div>}
 
         {!recoverableError && !terminalFailure && status !== "succeeded" && (
@@ -133,7 +163,8 @@ export default function ProcessingPage() {
       </Card>
 
       <div className="mt-8 text-center max-w-sm"><Typography variant="caption" className="mb-2 block"><AppIcon name="info" size="sm" className="inline-block mr-1.5 text-[color:var(--color-text-tertiary)] align-text-bottom" />Tip</Typography><p className="text-sm text-[color:var(--color-text-secondary)] leading-relaxed" aria-live="polite">{TIPS[tipIndex]}</p></div>
-      {(missingJob || unavailable || connectionError || terminalFailure || status === "succeeded") && <Button variant="secondary" size="md" className="mt-8" onClick={goToUpload}>{status === "succeeded" ? "Start another clip" : "Back to New Clip"}</Button>}
+      {terminalFailure && jobId && endpoints && <Button variant="primary" size="md" className="mt-8" onClick={() => void retryJob()} disabled={retrying}>{retrying ? "Retrying..." : "Retry processing"}</Button>}
+      {(missingJob || unavailable || connectionError || terminalFailure || status === "succeeded") && <Button variant="secondary" size="md" className="mt-3" onClick={goToUpload}>{status === "succeeded" ? "Start another clip" : "Back to New Clip"}</Button>}
     </PageContainer>
   );
 }
