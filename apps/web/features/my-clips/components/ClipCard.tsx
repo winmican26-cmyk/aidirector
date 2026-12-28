@@ -70,6 +70,15 @@ export const ClipCard = memo(function ClipCard({
       {/* Status */}
       <div className="mb-4">
         <StatusBadge status={clip.status} />
+        {clip.fallbackLabel && (
+          <p
+            className="mt-2 text-xs text-amber-300"
+            title={clip.fallbackReason}
+            aria-label={clip.fallbackReason ? `${clip.fallbackLabel}: ${clip.fallbackReason}` : clip.fallbackLabel}
+          >
+            {clip.fallbackLabel}
+          </p>
+        )}
       </div>
 
       {/* Actions */}

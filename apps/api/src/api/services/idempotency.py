@@ -37,7 +37,7 @@ from api.models import ExportArtifact, RenderJob
 
 # Version on the render-key shape itself, not the schema. Bump if we
 # ever change WHICH fields contribute to the key (rare; backfill required).
-RENDER_KEY_VERSION = "v1"
+RENDER_KEY_VERSION = "v2"
 # Export-key formula is locked to the historical `export_hash` builder
 # (no version suffix) so a re-run of the export builder for an existing
 # (render_output, platform, version) produces the SAME hash as the

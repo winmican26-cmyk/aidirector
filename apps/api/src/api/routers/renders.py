@@ -24,6 +24,8 @@ class RenderOutputOut(BaseModel):
     duration_s: float | None
     bytes: int | None
     output_metadata: dict
+    preview_url: str | None = None
+    download_url: str | None = None
 
 
 class RenderJobOut(BaseModel):
@@ -34,7 +36,7 @@ class RenderJobOut(BaseModel):
     platform: str
     status: str
     error: str | None
-    cost_cents: int
+    cost_cents: int | None
     created_at: str
     finished_at: str | None
     output: RenderOutputOut | None
@@ -76,6 +78,9 @@ def _serialize(db: DbSession, rj: RenderJob) -> RenderJobOut:
 
     output = None
     if output_row is not None:
+        from api.services.r2 import storage_url
+
+        url = storage_url(output_row.r2_key) if output_row.r2_key else None
         output = RenderOutputOut(
             id=str(output_row.id),
             r2_key=output_row.r2_key,
@@ -83,6 +88,8 @@ def _serialize(db: DbSession, rj: RenderJob) -> RenderJobOut:
             duration_s=output_row.duration_s,
             bytes=output_row.bytes,
             output_metadata=output_row.output_metadata or {},
+            preview_url=url,
+            download_url=url,
         )
 
     return RenderJobOut(

@@ -51,6 +51,8 @@ COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/src /app/src
 COPY --from=builder /app/workers /app/workers
 COPY --from=builder /app/intel /app/intel
+COPY apps/api/start-worker.sh /app/start-worker.sh
+RUN chmod 755 /app/start-worker.sh
 
 # Alembic migrations bundled so the container can run `alembic upgrade head`
 COPY apps/api/alembic/ /app/alembic/

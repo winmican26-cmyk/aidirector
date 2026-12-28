@@ -33,7 +33,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+from rq import Callback, Retry
 from sqlalchemy import select
 
 from api.deps import DbSession, TenantRow, TenantRowViaApiKeyOrJwt
@@ -49,6 +50,7 @@ from api.models import (
     RenderOutput,
     Scene,
     Upload,
+    UploadStatus,
     UsageEvent,
     UsageEventType,
 )
@@ -58,6 +60,7 @@ from api.services.intel.omega_client import submodule_sha
 from api.services.job_view_service import build_job_events, build_job_view
 from api.services.queue import queue_for
 from api.services.usage_events import emit_usage_event
+from workers.job_callbacks import mark_job_failed
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -66,6 +69,17 @@ class JobCreate(BaseModel):
     upload_id: uuid.UUID
     intent: str = "analyze"
     cost_budget_cents: int = 30
+
+    @field_validator("intent")
+    @classmethod
+    def summary_intent_must_be_supported(cls, value: str) -> str:
+        if value.startswith("analyze_summary_") and value.removeprefix("analyze_summary_") not in {
+            "10",
+            "20",
+            "30",
+        }:
+            raise ValueError("summary intent must be analyze_summary_10, _20, or _30")
+        return value
 
 
 class JobRowOut(BaseModel):
@@ -84,14 +98,34 @@ class JobRowOut(BaseModel):
 @router.post("", response_model=JobRowOut, status_code=status.HTTP_201_CREATED)
 @limiter.limit("20/minute")
 def create_job(request: Request, req: JobCreate, tenant: TenantRow, db: DbSession) -> JobRowOut:
-    plan = getattr(tenant, "plan", "starter") or "starter"
-    check_match_quota(db, tenant_id=str(tenant.id), plan=plan)
-
     upload = db.execute(
-        select(Upload).where(Upload.id == req.upload_id, Upload.tenant_id == tenant.id)
+        select(Upload)
+        .where(Upload.id == req.upload_id, Upload.tenant_id == tenant.id)
+        .with_for_update()
     ).scalar_one_or_none()
     if upload is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Upload not found")
+    if upload.status != UploadStatus.READY.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Upload is not ready for processing")
+
+    plan = getattr(tenant, "plan", "starter") or "starter"
+    check_match_quota(db, tenant_id=str(tenant.id), plan=plan)
+
+    in_flight_job = db.execute(
+        select(Job)
+        .where(
+            Job.upload_id == upload.id,
+            Job.tenant_id == tenant.id,
+            Job.intent == req.intent,
+            Job.status.in_(
+                (JobStatus.QUEUED.value, JobStatus.RUNNING.value, JobStatus.RETRYING.value)
+            ),
+        )
+        .order_by(Job.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if in_flight_job is not None:
+        return _serialize(in_flight_job)
 
     job = Job(
         tenant_id=tenant.id,
@@ -115,25 +149,16 @@ def create_job(request: Request, req: JobCreate, tenant: TenantRow, db: DbSessio
     )
     db.commit()
 
-    # Dispatch: "analyze" → scene-analysis queue; "render" → render-cpu queue.
-    # The render worker reads the DirectorPlan from DB by job_id, so only the
-    # job_id (plus the source URI hint) needs to be in the payload.
-    if req.intent == "render":
-        queue_for("render-cpu").enqueue(
-            "workers.render_worker.execute_render_job",
-            {"job_id": str(job.id), "source_uri": str(upload.r2_key)},
-            job_timeout=600,
-            result_ttl=86400,
-        )
-    else:
-        # Scene-analysis worker (to be implemented in Sprint 2 modal_app.py)
-        # enqueues render-cpu itself after the DirectorPlan is persisted.
-        queue_for("cv").enqueue(
-            "workers.scene_analysis_worker.run_analysis",
-            {"job_id": str(job.id)},
-            job_timeout=7200,
-            result_ttl=86400,
-        )
+    try:
+        _enqueue_pipeline_job(job, upload)
+    except Exception as exc:
+        from api.services.state_transitions import transition
+
+        transition(db, job, JobStatus.FAILED.value, reason="initial_enqueue_failed")
+        job.error = f"Could not enqueue processing job: {exc}"
+        job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, job.error) from exc
 
     return _serialize(job)
 
@@ -196,11 +221,10 @@ def replay_job(
     tenant: TenantRow,
     db: DbSession,
 ) -> JobReplayOut:
-    """Deterministic replay: create a NEW job with the SAME upload + inputs.
+    """Replay the same upload and inputs, recovering incomplete jobs in place.
 
-    The original job's analysis, plan, renders, and exports are preserved.
-    The new job starts from QUEUED and runs through the full pipeline
-    independently.
+    Failed or export-incomplete jobs are retried with their existing job ID.
+    A completed job can still be explicitly replayed as a new independent job.
 
     Use cases:
       - A/B testing brief templates on the same source video
@@ -213,11 +237,28 @@ def replay_job(
     if original is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Original job not found")
 
+    if original.status == JobStatus.FAILED.value or (
+        original.status == JobStatus.SUCCEEDED.value
+        and _job_has_missing_exports(db, original)
+    ):
+        retried = retry_job(job_id, tenant, db)
+        return JobReplayOut(
+            original_job_id=str(original.id),
+            new_job_id=str(retried.id),
+            status=retried.status,
+            message="Existing job re-queued in place; its job ID and export identities are preserved",
+        )
+
     upload = db.execute(
         select(Upload).where(Upload.id == original.upload_id, Upload.tenant_id == tenant.id)
     ).scalar_one_or_none()
     if upload is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Original upload not found")
+    if upload.status != UploadStatus.READY.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Upload is not ready for processing")
+
+    plan = getattr(tenant, "plan", "starter") or "starter"
+    check_match_quota(db, tenant_id=str(tenant.id), plan=plan)
 
     # Create a new job with the same upload + same parameters
     replay = Job(
@@ -246,27 +287,166 @@ def replay_job(
     )
     db.commit()
 
-    # Enqueue the new job for processing (same queue logic as create_job)
-    if original.intent == "render":
-        queue_for("render-cpu").enqueue(
-            "workers.render_worker.execute_render_job",
-            {"job_id": str(replay.id), "source_uri": str(upload.r2_key)},
-            job_timeout=600,
-            result_ttl=86400,
-        )
-    else:
-        queue_for("cv").enqueue(
-            "workers.scene_analysis_worker.run_analysis",
-            {"job_id": str(replay.id)},
-            job_timeout=7200,
-            result_ttl=86400,
-        )
+    try:
+        _enqueue_pipeline_job(replay, upload)
+    except Exception as exc:
+        from api.services.state_transitions import transition
+
+        transition(db, replay, JobStatus.FAILED.value, reason="replay_enqueue_failed")
+        replay.error = f"Could not enqueue processing job: {exc}"
+        replay.finished_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, replay.error) from exc
 
     return JobReplayOut(
         original_job_id=str(original.id),
         new_job_id=str(replay.id),
         status="queued",
         message="New job created with identical inputs for deterministic replay",
+    )
+
+
+@router.post("/{job_id}/retry", response_model=JobRowOut)
+def retry_job(
+    job_id: uuid.UUID,
+    tenant: TenantRow,
+    db: DbSession,
+) -> JobRowOut:
+    """Retry a failed or export-incomplete pipeline in place."""
+    job = db.execute(
+        select(Job).where(Job.id == job_id, Job.tenant_id == tenant.id).with_for_update()
+    ).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
+
+    upload = db.execute(
+        select(Upload).where(Upload.id == job.upload_id, Upload.tenant_id == tenant.id)
+    ).scalar_one_or_none()
+    if upload is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Upload not found")
+    if upload.status != UploadStatus.READY.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Upload is not ready for processing")
+
+    if job.status in {JobStatus.QUEUED.value, JobStatus.RUNNING.value, JobStatus.RETRYING.value}:
+        return _serialize(job)
+    if job.status == JobStatus.SUCCEEDED.value and not _job_has_missing_exports(db, job):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "All expected clip and long-form exports are already persisted",
+        )
+    if job.status not in {JobStatus.FAILED.value, JobStatus.SUCCEEDED.value}:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only failed or export-incomplete jobs can be retried")
+
+    plan = getattr(tenant, "plan", "starter") or "starter"
+    check_match_quota(db, tenant_id=str(tenant.id), plan=plan)
+
+    from api.services.state_transitions import transition
+
+    transition(db, job, JobStatus.RETRYING.value, reason="user_requested_retry")
+    job.error = None
+    job.finished_at = None
+    job.retry_count += 1
+    emit_usage_event(
+        db,
+        tenant_id=tenant.id,
+        upload_id=upload.id,
+        job_id=job.id,
+        event_type=UsageEventType.ANALYSIS_STARTED,
+        unit="retry",
+        metadata={"retry_count": job.retry_count},
+    )
+    db.commit()
+
+    try:
+        _enqueue_pipeline_job(job, upload)
+    except Exception as exc:
+        transition(db, job, JobStatus.FAILED.value, reason="retry_enqueue_failed")
+        job.error = f"Could not enqueue processing retry: {exc}"
+        job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, job.error) from exc
+    return _serialize(job)
+
+
+def _job_has_missing_exports(db, job: Job) -> bool:
+    """Compare persisted clip and summary exports against the saved DirectorPlan."""
+    plan = db.execute(
+        select(DirectorPlan)
+        .where(DirectorPlan.job_id == job.id, DirectorPlan.tenant_id == job.tenant_id)
+        .order_by(DirectorPlan.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if plan is None:
+        return True
+
+    expected: set[tuple[str, str]] = set()
+    for selected in (plan.plan_json or {}).get("selected_candidates", []):
+        candidate_id = selected.get("candidate_id")
+        for variant in selected.get("variants", []):
+            platform = variant.get("platform")
+            if candidate_id and platform:
+                expected.add((str(candidate_id), str(platform)))
+    if not expected:
+        return True
+
+    render_jobs = db.execute(select(RenderJob).where(RenderJob.job_id == job.id)).scalars().all()
+    outputs = (
+        db.execute(
+            select(RenderOutput).where(
+                RenderOutput.render_job_id.in_([render.id for render in render_jobs])
+            )
+        ).scalars().all()
+        if render_jobs
+        else []
+    )
+    output_ids = {output.id for output in outputs}
+    exports = (
+        db.execute(
+            select(ExportArtifact).where(
+                ExportArtifact.render_output_id.in_(output_ids),
+                ExportArtifact.export_status.in_(("uploaded", "published")),
+            )
+        ).scalars().all()
+        if output_ids
+        else []
+    )
+    output_to_render = {output.id: output.render_job_id for output in outputs}
+    render_by_id = {render.id: render for render in render_jobs}
+    actual = {
+        (str(render_by_id[output_to_render[artifact.render_output_id]].candidate_id),
+         str(render_by_id[output_to_render[artifact.render_output_id]].platform))
+        for artifact in exports
+        if (artifact.artifact_metadata or {}).get("kind") == "clip"
+        and output_to_render.get(artifact.render_output_id) in render_by_id
+    }
+    has_summary = any(
+        (artifact.artifact_metadata or {}).get("kind") == "long_form"
+        and artifact.platform == "long_form"
+        for artifact in exports
+    )
+    return expected != actual or not has_summary
+
+
+def _enqueue_pipeline_job(job: Job, upload: Upload) -> None:
+    """Dispatch an API job with bounded RQ retries and terminal failure reporting."""
+    if job.intent == "render":
+        queue_for("render-cpu").enqueue(
+            "workers.render_worker.execute_render_job",
+            {"job_id": str(job.id), "source_uri": str(upload.r2_key)},
+            job_timeout=600,
+            result_ttl=86400,
+            retry=Retry(max=3, interval=[30, 120, 300]),
+            on_failure=Callback(mark_job_failed, timeout=30),
+        )
+        return
+
+    queue_for("cv").enqueue(
+        "workers.scene_analysis_worker.run_analysis",
+        {"job_id": str(job.id)},
+        job_timeout=7200,
+        result_ttl=86400,
+        retry=Retry(max=3, interval=[30, 120, 300]),
+        on_failure=Callback(mark_job_failed, timeout=30),
     )
 
 

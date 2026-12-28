@@ -14,6 +14,7 @@ export interface ClipExportLink {
   clipId: string;
   renderOutputId: string;
   filename?: string;
+  previewUrl?: string;
 }
 
 /** Derive the quality score on a 0–10 scale. */
@@ -37,6 +38,33 @@ function clipTitle(view: JobView, candidate: ClipCandidate, index: number): stri
   return kind ? `Clip ${index + 1} · ${kind}` : `Clip ${index + 1}`;
 }
 
+function fallbackInfo(candidate: ClipCandidate): {
+  label?: string;
+  reason?: string;
+} {
+  const detectionSource = candidate.scores?.detection_source;
+  const selectionSource = candidate.scores?.selection_source;
+  const reason = candidate.scores?.detection_fallback_reason;
+  if (detectionSource === "fallback" || detectionSource === "synthetic" || detectionSource === "reconstructed") {
+    return {
+      label: `Fallback detection · ${String(detectionSource)}`,
+      reason: typeof reason === "string" ? reason : undefined,
+    };
+  }
+  if (detectionSource !== "real" && detectionSource !== undefined) {
+    return { label: "Detection source unverified" };
+  }
+  if (selectionSource === "deterministic_fallback") {
+    return {
+      label: "Fallback selection",
+      reason: typeof candidate.scores?.selection_fallback_reason === "string"
+        ? candidate.scores.selection_fallback_reason
+        : undefined,
+    };
+  }
+  return {};
+}
+
 /** Platforms for a candidate from the director plan, render jobs, or exports. */
 function candidatePlatforms(view: JobView, candidateId: string): string[] {
   const selected = view.director_plan?.selected_candidates.find(
@@ -44,7 +72,9 @@ function candidatePlatforms(view: JobView, candidateId: string): string[] {
   );
   if (selected?.variants.length) return selected.variants.map((v) => v.platform);
   const renderJobs = view.render_jobs.filter((rj) => rj.candidate_id === candidateId);
-  if (renderJobs.length) return [...new Set(renderJobs.map((rj) => rj.platform))];
+  if (renderJobs.length) {
+    return [...new Set(renderJobs.filter((rj) => rj.platform !== "long_form").map((rj) => rj.platform))];
+  }
   return view.director_plan?.platform_targets ?? [];
 }
 
@@ -74,22 +104,32 @@ export function findExportLinkForCandidate(
   view: JobView,
   candidateId: string,
 ): ClipExportLink | null {
-  const renderJob =
-    view.render_jobs.find((rj) => rj.candidate_id === candidateId && rj.status === "succeeded") ??
-    view.render_jobs.find((rj) => rj.candidate_id === candidateId);
-  if (!renderJob) return null;
-  const output = view.render_outputs.find((o) => o.render_job_id === renderJob.id);
-  if (!output) return null;
-  const artifact = view.exports.find(
-    (e) => e.render_output_id === output.id && e.export_status !== "failed",
-  );
-  if (!artifact) return null;
-  return { clipId: candidateId, renderOutputId: output.id, filename: artifact.filename };
+  const renderJobs = view.render_jobs
+    .filter((rj) => rj.candidate_id === candidateId && rj.platform !== "long_form")
+    .sort((a, b) => Number(b.status === "succeeded") - Number(a.status === "succeeded"));
+  for (const renderJob of renderJobs) {
+    const output = view.render_outputs.find((o) => o.render_job_id === renderJob.id);
+    if (!output) continue;
+    const artifact = view.exports.find(
+      (e) =>
+        e.render_output_id === output.id &&
+        (e.export_status === "uploaded" || e.export_status === "published"),
+    );
+    if (!artifact) continue;
+    return {
+      clipId: candidateId,
+      renderOutputId: output.id,
+      filename: artifact.filename,
+      previewUrl: output.preview_url ?? artifact.preview_url ?? undefined,
+    };
+  }
+  return null;
 }
 
 /** Map a JobView to the gallery's `Clip[]`. One clip per candidate. */
 export function mapJobViewToClips(view: JobView): Clip[] {
   return view.candidates.map((candidate, index) => {
+    const fallback = fallbackInfo(candidate);
     const hasExport = findExportLinkForCandidate(view, candidate.id) !== null;
     const failedRender = view.render_jobs.some(
       (rj) => rj.candidate_id === candidate.id && rj.status === "failed",
@@ -107,6 +147,9 @@ export function mapJobViewToClips(view: JobView): Clip[] {
       score: scoreTo10(candidate),
       platforms: candidatePlatforms(view, candidate.id),
       status,
+      videoUrl: findExportLinkForCandidate(view, candidate.id)?.previewUrl,
+      fallbackLabel: fallback.label,
+      fallbackReason: fallback.reason,
       createdAt: formatDate(view.job.created_at),
     };
   });

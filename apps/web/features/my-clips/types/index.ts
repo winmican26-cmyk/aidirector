@@ -12,6 +12,8 @@ export interface Clip {
   platforms: string[];
   status: "ready" | "processing" | "failed";
   videoUrl?: string;
+  fallbackLabel?: string;
+  fallbackReason?: string;
   createdAt: string;
 }
 

@@ -15,6 +15,7 @@ import {
 } from "@/services/state-machines/upload-machine";
 import { useUploadQueue, type QueueEntry } from "@/stores/upload-queue";
 import { processUpload } from "@/services/upload-service";
+import { getVideoValidationError } from "@/services/upload-validation";
 import { useApi } from "@/lib/api/runtime";
 
 const SPORTS = [
@@ -46,6 +47,7 @@ export function UploadStudio() {
     "instagram_reels",
   ]);
   const [dragging, setDragging] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   const togglePlatform = (id: string) =>
     setPlatforms((cur) => (cur.includes(id) ? cur.filter((p) => p !== id) : [...cur, id]));
@@ -53,7 +55,18 @@ export function UploadStudio() {
   const onFiles = useCallback(
     (files: FileList | null) => {
       if (!files || files.length === 0) return;
-      Array.from(files).forEach((file) =>
+      const validFiles: File[] = [];
+      const errors: string[] = [];
+      Array.from(files).forEach((file) => {
+        const error = getVideoValidationError(file);
+        if (error) {
+          errors.push(`${file.name}: ${error}`);
+          return;
+        }
+        validFiles.push(file);
+      });
+      setValidationError(errors.length ? errors.join(" ") : null);
+      validFiles.forEach((file) =>
         enqueue({
           fileName: file.name,
           fileSize: file.size,
@@ -85,7 +98,7 @@ export function UploadStudio() {
       file: idleEntry.file!,
     });
 
-    processUpload(
+    void processUpload(
       endpoints,
       idleEntry.id,
       idleEntry.file!,
@@ -163,6 +176,11 @@ export function UploadStudio() {
               </span>
             </div>
           </motion.div>
+          {validationError && (
+            <p role="alert" className="mt-4 text-sm text-[color:var(--color-status-failed)]">
+              {validationError}
+            </p>
+          )}
 
           {/* Pipeline preview */}
           <div className="mt-8 rounded-xl bg-[color:var(--color-surface-2)] border border-[color:var(--color-border-soft)] p-4">

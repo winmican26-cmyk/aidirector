@@ -347,6 +347,7 @@ def _build_job_events_from_db(
     events = JobEventsView(
         job_id=str(job.id),
         status=job.status,
+        error=job.error,
         revision=revision,
         last_event_at=latest[0].isoformat() if latest else None,
         last_event_type=latest[1] if latest else None,
@@ -444,6 +445,7 @@ def _upload_view(u: Upload) -> UploadView:
         duration_s=u.duration_s,
         sport=u.sport,
         status=u.status,
+        error=(u.upload_metadata or {}).get("error"),
         created_at=u.created_at.isoformat(),
     )
 
@@ -497,6 +499,9 @@ def _render_job_view(rj: RenderJob) -> RenderJobView:
 
 
 def _render_output_view(ro: RenderOutput) -> RenderOutputView:
+    from api.services.r2 import storage_url
+
+    url = storage_url(ro.r2_key) if ro.r2_key else None
     return RenderOutputView(
         id=str(ro.id),
         render_job_id=str(ro.render_job_id),
@@ -506,10 +511,15 @@ def _render_output_view(ro: RenderOutput) -> RenderOutputView:
         duration_s=ro.duration_s,
         bytes=ro.bytes,
         output_metadata=ro.output_metadata or {},
+        preview_url=url,
+        download_url=url,
     )
 
 
 def _export_view(e: ExportArtifact) -> ExportArtifactView:
+    from api.services.r2 import storage_url
+
+    url = storage_url(e.storage_uri) if e.storage_uri else None
     return ExportArtifactView(
         id=str(e.id),
         tenant_id=str(e.tenant_id),
@@ -523,6 +533,8 @@ def _export_view(e: ExportArtifact) -> ExportArtifactView:
         filename=e.filename,
         storage_uri=e.storage_uri,
         artifact_metadata=e.artifact_metadata or {},
+        preview_url=url,
+        download_url=url,
         published_at=e.published_at.isoformat() if e.published_at else None,
         created_at=e.created_at.isoformat(),
     )

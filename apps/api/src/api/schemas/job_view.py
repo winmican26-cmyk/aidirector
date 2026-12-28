@@ -42,6 +42,7 @@ class UploadView(BaseModel):
     duration_s: float | None
     sport: str
     status: str
+    error: str | None = None
     created_at: str
 
 
@@ -119,6 +120,8 @@ class RenderOutputView(BaseModel):
     duration_s: float | None
     bytes: int | None
     output_metadata: dict[str, Any] = Field(default_factory=dict)
+    preview_url: str | None = None
+    download_url: str | None = None
 
 
 class ExportArtifactView(BaseModel):
@@ -136,6 +139,8 @@ class ExportArtifactView(BaseModel):
     filename: str
     storage_uri: str
     artifact_metadata: dict[str, Any] = Field(default_factory=dict)
+    preview_url: str | None = None
+    download_url: str | None = None
     published_at: str | None
     created_at: str
 
@@ -230,6 +235,7 @@ class JobEventsView(BaseModel):
 
     job_id: str
     status: str
+    error: str | None = None
     revision: int  # monotonic, bumped on each usage_event for this job
     last_event_at: str | None
     last_event_type: str | None

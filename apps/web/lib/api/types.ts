@@ -88,6 +88,7 @@ export interface Upload {
   duration_s: number | null;
   sport: string;
   status: UploadStatus;
+  error?: string | null;
   created_at: string;
 }
 
@@ -204,6 +205,8 @@ export interface RenderOutput {
   duration_s: number | null;
   bytes: number | null;
   output_metadata: Record<string, unknown>;
+  preview_url?: string | null;
+  download_url?: string | null;
 }
 
 // --- Export identity + telemetry (Phases 6 + 7 + 8) -----------------------
@@ -221,6 +224,8 @@ export interface ExportArtifact {
   filename: string;
   storage_uri: string;
   artifact_metadata: Record<string, unknown>;
+  preview_url?: string | null;
+  download_url?: string | null;
   published_at: string | null;
   created_at: string;
 }
@@ -267,6 +272,8 @@ export interface RankingSnapshot {
 /** Presigned download URL for a render output (GET /api/exports/{id}/url). */
 export interface ExportUrl {
   url: string;
+  preview_url?: string | null;
+  download_url?: string | null;
   expires_in_seconds: number;
   render_output_id: string;
   r2_key: string;
@@ -402,6 +409,7 @@ export interface JobView {
 export interface JobEvents {
   job_id: string;
   status: JobStatus;
+  error: string | null;
   revision: number;
   last_event_at: string | null;
   last_event_type: UsageEventType | null;

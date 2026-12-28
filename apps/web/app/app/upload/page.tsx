@@ -56,6 +56,7 @@ export default function NewClipPage() {
   const [platforms, setPlatforms] = useState<string[]>(["youtube_shorts"]);
   const [clipCount, setClipCount] = useState(12); const [summaryMinutes, setSummaryMinutes] = useState(20);
   const [loading, setLoading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const { endpoints, mode } = useApi();
   const enqueue = useUploadQueue((state) => state.enqueue);
   const dispatch = useUploadQueue((state) => state.dispatch);
@@ -90,6 +91,7 @@ export default function NewClipPage() {
 
   const handleFileSelected = useCallback((f: File | null) => {
     setFile(f);
+    setUploadError(null);
     if (!f) return;
     analytics.track("upload_completed", { fileName: f.name, fileSize: f.size });
   }, []);
@@ -110,12 +112,28 @@ export default function NewClipPage() {
       platformTargets: platforms,
     });
     dispatch(entry.id, { type: "FILE_SELECTED", file });
-    const jobId = await processUpload(endpoints, entry.id, file, videoType ?? "football", dispatch, summaryMinutes);
-    if (jobId) {
-      router.push(`/app/processing?job_id=${encodeURIComponent(jobId)}` as never);
-    } else {
+    try {
+      const result = await processUpload(
+        endpoints,
+        entry.id,
+        file,
+        videoType ?? "football",
+        dispatch,
+        summaryMinutes,
+      );
+      if (result.jobId) {
+        router.push(`/app/processing?job_id=${encodeURIComponent(result.jobId)}` as never);
+      } else {
+        const message = result.error ?? "The upload could not be completed.";
+        setUploadError(message);
+        toast.error("Upload failed", message);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The video could not be prepared.";
+      setUploadError(message);
+      toast.error("Upload failed", message);
+    } finally {
       setLoading(false);
-      toast.error("Upload failed", "The video could not be prepared for processing.");
     }
   }, [dispatch, endpoints, enqueue, file, clipCount, mode, platforms, router, videoType, summaryMinutes]);
 
@@ -140,6 +158,11 @@ export default function NewClipPage() {
 
       {/* 1. Hero + Upload */}
       <HeroUpload file={file} onFileSelected={handleFileSelected} />
+      {uploadError && (
+        <div role="alert" className="rounded-xl border border-[color:var(--color-status-failed)]/30 bg-[color:var(--color-status-failed)]/10 px-4 py-3 text-sm text-[color:var(--color-status-failed)]">
+          {uploadError}
+        </div>
+      )}
 
       {/* 2. Recent Uploads — "Continue Working" */}
       <RecentUploads uploads={MOCK_RECENT_UPLOADS} />
@@ -193,4 +216,7 @@ export default function NewClipPage() {
             {loading ? 'Uploading...' : 'Upload & Create My Clips'}
           </button>
         </div>
-      )}    </PageContainer>);}
+      )}
+    </PageContainer>
+  );
+}

@@ -137,6 +137,10 @@ function RenderRow({
   exportArtifact?: ExportArtifact;
   onDownload: (outputId: string, filename?: string) => Promise<void>;
 }) {
+  const isMatchSummary = output?.output_metadata.kind === "long_form";
+  const displayName = isMatchSummary
+    ? `Match summary · ${String(output?.output_metadata.summary_minutes ?? "")} min`
+    : exportArtifact?.filename ?? `render_${shortenId(job.id)}`;
   return (
     <div className="rounded-xl bg-[color:var(--color-surface-2)] border border-[color:var(--color-border-soft)] p-4 flex items-center gap-4">
       <div className="hidden sm:flex h-16 w-12 rounded-lg overflow-hidden bg-gradient-to-br from-[color:var(--color-surface-3)] to-[color:var(--color-surface-1)] items-center justify-center shrink-0">
@@ -144,7 +148,7 @@ function RenderRow({
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm font-medium font-mono">{exportArtifact?.filename ?? `render_${shortenId(job.id)}`}</span>
+          <span className="text-sm font-medium font-mono">{displayName}</span>
           <Badge status={renderStatusToKey(job.status)} pulse={job.status === "rendering"}>
             {job.status}
           </Badge>
