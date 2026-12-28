@@ -269,7 +269,7 @@ def _subtitles_filter_path(p: str) -> str:
 
 def _build_ffmpeg_command(ffmpeg: str, manifest: RenderManifest, output_path: Path) -> list[str]:
     """Deterministic FFmpeg command. Same manifest → same command bytes."""
-    cap = get_renderer(manifest.renderer)
+    cap = get_renderer(manifest.renderer); _s = min(1.0, 720 / max(1, min(manifest.output_width, manifest.output_height))); manifest = manifest.model_copy(update={"output_width": max(2, int(manifest.output_width * _s) // 2 * 2), "output_height": max(2, int(manifest.output_height * _s) // 2 * 2), "crf": max(23, manifest.crf), "bitrate_kbps": min(2500, manifest.bitrate_kbps)})
     has_normalize = manifest.normalize_audio and "normalize_audio" in cap.capabilities
     has_watermark = manifest.watermark and bool(_DRAWTEXT_FONT) and "watermark" in cap.capabilities
 
@@ -417,7 +417,7 @@ def _build_ffmpeg_command(ffmpeg: str, manifest: RenderManifest, output_path: Pa
         "-c:v",
         "libx264",
         "-preset",
-        "ultrafast",
+        "ultrafast", "-threads", "2",
         "-crf",
         str(manifest.crf),
         "-b:v",
