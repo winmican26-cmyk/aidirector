@@ -132,7 +132,7 @@ def _package_highlight(ev, ev_type_label, km, ap, da, to, bp, sb, ps, ball_up, c
 
     # STEP 3 — DURATION ENFORCEMENT (Strict 7-12s)
     min_dur = config.highlight_packaging_min_duration
-    max_dur = config.highlight_packaging_max_duration
+    max_dur = min(config.highlight_packaging_max_duration, _EVENT_DURATION_CAPS.get(ev_type, config.highlight_packaging_max_duration))
     current_dur = clip_end - clip_start
 
     if current_dur > max_dur:
