@@ -13,7 +13,7 @@ interface QuickSetupProps {
   platforms: { id: string; label: string }[];
   onPlatformsChange: (ids: string[]) => void;
   clipCount: number;
-  onClipCountChange: (count: number) => void;
+  onClipCountChange: (count: number) => void; summaryMinutes?: number; onSummaryMinutesChange?: (minutes: number) => void;
   /** True when a file has been uploaded */
   canCreate: boolean;
   loading?: boolean;
@@ -32,7 +32,7 @@ export function QuickSetup({
   clipCount,
   onClipCountChange,
   canCreate,
-  loading = false,
+  summaryMinutes = 20, onSummaryMinutesChange, loading = false,
   onCreateClips,
 }: QuickSetupProps) {
   return (
@@ -54,7 +54,7 @@ export function QuickSetup({
       <div className="border-t border-[color:var(--color-border-soft)]" />
 
       {/* Clip count */}
-      <ClipCountSelector
+      <div><p>Match summary length</p><div>{[10,20,30].map(m=><button key={m} type="button" onClick={()=>onSummaryMinutesChange?.(m)} aria-pressed={summaryMinutes===m} className={summaryMinutes===m?"bg-emerald-500 text-white px-4 py-2 rounded-full mr-2":"bg-zinc-800 text-zinc-200 px-4 py-2 rounded-full mr-2"}>{m} min summary</button>)}</div></div><ClipCountSelector
         value={clipCount}
         onChange={onClipCountChange}
         min={6}
