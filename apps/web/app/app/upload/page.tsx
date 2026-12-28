@@ -54,7 +54,7 @@ export default function NewClipPage() {
   const [file, setFile] = useState<File | null>(null);
   const [videoType, setVideoType] = useState<VideoType | null>(null);
   const [platforms, setPlatforms] = useState<string[]>(["youtube_shorts"]);
-  const [clipCount, setClipCount] = useState(12);
+  const [clipCount, setClipCount] = useState(12); const [summaryMinutes, setSummaryMinutes] = useState(20);
   const [loading, setLoading] = useState(false);
   const { endpoints, mode } = useApi();
   const enqueue = useUploadQueue((state) => state.enqueue);
@@ -110,14 +110,14 @@ export default function NewClipPage() {
       platformTargets: platforms,
     });
     dispatch(entry.id, { type: "FILE_SELECTED", file });
-    const jobId = await processUpload(endpoints, entry.id, file, videoType ?? "football", dispatch);
+    const jobId = await processUpload(endpoints, entry.id, file, videoType ?? "football", dispatch, summaryMinutes);
     if (jobId) {
       router.push(`/app/processing?job_id=${encodeURIComponent(jobId)}` as never);
     } else {
       setLoading(false);
       toast.error("Upload failed", "The video could not be prepared for processing.");
     }
-  }, [dispatch, endpoints, enqueue, file, clipCount, mode, platforms, router, videoType]);
+  }, [dispatch, endpoints, enqueue, file, clipCount, mode, platforms, router, videoType, summaryMinutes]);
 
   return (
     <PageContainer className="space-y-12 md:space-y-16">
@@ -151,7 +151,7 @@ export default function NewClipPage() {
         platforms={PLATFORMS}
         onPlatformsChange={setPlatforms}
         clipCount={clipCount}
-        onClipCountChange={setClipCount}
+        onClipCountChange={setClipCount} summaryMinutes={summaryMinutes} onSummaryMinutesChange={setSummaryMinutes}
         canCreate={file !== null}
         loading={loading}
         onCreateClips={handleCreateClips}
