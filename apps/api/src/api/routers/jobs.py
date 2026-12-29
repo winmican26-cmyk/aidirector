@@ -74,11 +74,12 @@ class JobCreate(BaseModel):
     @classmethod
     def summary_intent_must_be_supported(cls, value: str) -> str:
         if value.startswith("analyze_summary_") and value.removeprefix("analyze_summary_") not in {
+            "4",
             "10",
             "20",
             "30",
         }:
-            raise ValueError("summary intent must be analyze_summary_10, _20, or _30")
+            raise ValueError("summary intent must be analyze_summary_4, _10, _20, or _30")
         return value
 
 

@@ -352,6 +352,7 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
 @pytest.mark.parametrize(
     ("intent", "expected"),
     [
+        ("analyze_summary_4", (240.0, 360.0)),
         ("analyze_summary_10", (600.0, 720.0)),
         ("analyze_summary_20", (1200.0, 1320.0)),
         ("analyze_summary_30", (1800.0, 1920.0)),
@@ -574,6 +575,13 @@ def test_summary_intent_rejects_unsupported_minutes():
 
     with pytest.raises(ValidationError, match="summary intent"):
         JobCreate(upload_id=uuid.uuid4(), intent="analyze_summary_15")
+
+
+def test_summary_intent_accepts_four_minutes():
+    from api.routers.jobs import JobCreate
+
+    request = JobCreate(upload_id=uuid.uuid4(), intent="analyze_summary_4")
+    assert request.intent == "analyze_summary_4"
 
 
 @pytest.mark.parametrize(
