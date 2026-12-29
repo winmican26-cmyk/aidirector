@@ -21,7 +21,6 @@ import logging
 import tempfile
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -58,12 +57,6 @@ from api.services.usage_events import emit_usage_event
 from workers.job_callbacks import mark_job_retrying
 
 log = logging.getLogger(__name__)
-
-# Max parallel FFmpeg subprocesses. Determined by CPU cores × I/O wait.
-# FFmpeg is primarily I/O-bound during decode (reading source) and encode
-# (writing output), so a higher-than-core-count ratio works well.
-_MAX_PARALLEL_RENDERS = 1  # 1GB worker: sequential ffmpeg to avoid OOM
-
 
 def execute_render_job(payload: dict) -> dict:
     """Run a render batch and leave retry/failure state visible to API clients."""
@@ -325,73 +318,29 @@ def _execute_render_job(payload: dict) -> dict:
             pending_manifests.append(manifest)
             pending_keys.append(ik)
 
+    persisted_count = sum(1 for item in base_results if item.get("status") == "replayed")
+    _update_render_progress(
+        job_id,
+        total_count=len(build_result.manifests),
+        persisted_count=persisted_count,
+    )
     if not pending_manifests:
         _complete_job(job_id, total_renders=len(build_result.manifests))
         return {"job_id": job_id_str, "renders": base_results, "parallel": False}
 
     # ------------------------------------------------------------------
-    # 2. Render all pending manifests in parallel via ThreadPoolExecutor
+    # 2. Render and persist one clip at a time. Each completed clip is
+    # committed before the next FFmpeg process starts, so retries can
+    # resume from the first missing clip without losing prior exports.
     # ------------------------------------------------------------------
     output_dir = Path(tempfile.mkdtemp(prefix="aidirector_render_"))
     render_tasks: list[dict] = []
-
-    with ThreadPoolExecutor(max_workers=_MAX_PARALLEL_RENDERS) as pool:
-        futures = {}
-        for manifest in pending_manifests:
-            future = pool.submit(
-                _render_one_manifest,
-                manifest=manifest,
-                output_dir=output_dir,
-                job_id_str=job_id_str,
-            )
-            futures[future] = manifest
-
-        for future in as_completed(futures):
-            manifest = futures[future]
-            try:
-                render_tasks.append(future.result())
-            except Exception as exc:
-                log.exception(
-                    "render_worker: parallel render failed candidate=%s", manifest.candidate_id
-                )
-                render_tasks.append(
-                    {
-                        "render_job_id": manifest.render_job_id,
-                        "candidate_id": manifest.candidate_id,
-                        "status": "failed",
-                        "elapsed_seconds": 0.0,
-                        "error": str(exc),
-                    }
-                )
-
-    # ------------------------------------------------------------------
-    # 3. Persist results (back to sequential — DB writes must be ordered)
-    # ------------------------------------------------------------------
     completed_results: list[dict] = []
-    with SessionLocal() as db:
-        job = db.execute(select(Job).where(Job.id == job_id)).scalars().first()
-        if job is None:
-            raise ValueError(f"Job {job_id} not found (deleted during render?)")
-
-        for manifest, ik in zip(pending_manifests, pending_keys):
-            task = next(
-                (t for t in render_tasks if t["render_job_id"] == manifest.render_job_id), None
-            )
-            if task is None:
-                task = {
-                    "render_job_id": manifest.render_job_id,
-                    "candidate_id": manifest.candidate_id,
-                    "status": "failed",
-                    "error": "render task produced no result",
-                }
-                render_tasks.append(task)
-                completed_results.append(task)
-                continue
-
-            if task["status"] == "replayed":
-                completed_results.append(task)
-                continue
-
+    for manifest, ik in zip(pending_manifests, pending_keys):
+        with SessionLocal() as db:
+            job = db.execute(select(Job).where(Job.id == job_id)).scalars().first()
+            if job is None:
+                raise ValueError(f"Job {job_id} not found (deleted during render?)")
             render_job_row = start_render_job(
                 db,
                 job=job,
@@ -400,19 +349,33 @@ def _execute_render_job(payload: dict) -> dict:
             )
             db.commit()
 
-            # Reconstruct result from task data
-            result = RenderExecutionResult(
-                render_job_id=manifest.render_job_id,
-                candidate_id=manifest.candidate_id,
-                status=task["status"],
-                output_path=task.get("output_path"),
-                bytes=task.get("bytes"),
-                duration_s=task.get("duration_s"),
-                renderer=manifest.renderer,
-                command=task.get("command", []),
-                elapsed_seconds=task.get("elapsed_seconds", 0.0),
-                error=task.get("error"),
-            )
+        task = _render_one_manifest(
+            manifest=manifest,
+            output_dir=output_dir,
+            job_id_str=job_id_str,
+        )
+        render_tasks.append(task)
+
+        result = RenderExecutionResult(
+            render_job_id=manifest.render_job_id,
+            candidate_id=manifest.candidate_id,
+            status=task["status"],
+            output_path=task.get("output_path"),
+            bytes=task.get("bytes"),
+            duration_s=task.get("duration_s"),
+            renderer=manifest.renderer,
+            command=task.get("command", []),
+            elapsed_seconds=task.get("elapsed_seconds", 0.0),
+            error=task.get("error"),
+        )
+
+        with SessionLocal() as db:
+            job = db.execute(select(Job).where(Job.id == job_id)).scalars().first()
+            if job is None:
+                raise ValueError(f"Job {job_id} not found (deleted during render?)")
+            render_job_row = db.execute(
+                select(RenderJob).where(RenderJob.id == uuid.UUID(manifest.render_job_id))
+            ).scalar_one()
 
             if result.status == "succeeded" and result.output_path:
                 try:
@@ -439,7 +402,10 @@ def _execute_render_job(payload: dict) -> dict:
                         select(RenderJob).where(RenderJob.id == render_job_row.id)
                     ).scalar_one()
                     failed_result = result.model_copy(
-                        update={"status": "failed", "error": f"export persistence failed: {persist_exc}"}
+                        update={
+                            "status": "failed",
+                            "error": f"export persistence failed: {persist_exc}",
+                        }
                     )
                     fail_render_job(
                         db,
@@ -449,6 +415,11 @@ def _execute_render_job(payload: dict) -> dict:
                         result=failed_result,
                     )
                     db.commit()
+                    _update_render_progress(
+                        job_id,
+                        total_count=len(build_result.manifests),
+                        persisted_count=persisted_count,
+                    )
                     raise RuntimeError(
                         f"Failed to persist rendered export for candidate {manifest.candidate_id}"
                     ) from persist_exc
@@ -457,6 +428,7 @@ def _execute_render_job(payload: dict) -> dict:
                     manifest.candidate_id,
                     result.elapsed_seconds,
                 )
+                persisted_count += 1
             else:
                 fail_render_job(
                     db,
@@ -472,7 +444,12 @@ def _execute_render_job(payload: dict) -> dict:
                 )
 
             db.commit()
-            completed_results.append(task)
+        completed_results.append(task)
+        _update_render_progress(
+            job_id,
+            total_count=len(build_result.manifests),
+            persisted_count=persisted_count,
+        )
 
     # ------------------------------------------------------------------
     # 4. Record pipeline timing on the Job row
@@ -499,9 +476,9 @@ def _execute_render_job(payload: dict) -> dict:
     return {
         "job_id": job_id_str,
         "renders": base_results + completed_results,
-        "parallel": len(pending_manifests) > 1,
+        "parallel": False,
         "total_renders": len(build_result.manifests),
-        "parallel_count": len(pending_manifests),
+        "parallel_count": 0,
     }
 
 
@@ -545,17 +522,34 @@ def _complete_job(job_id: uuid.UUID, *, total_renders: int) -> None:
             log.exception("render_worker: completed webhook delivery failed job=%s", job_id)
 
 
+def _update_render_progress(
+    job_id: uuid.UUID,
+    *,
+    total_count: int,
+    persisted_count: int,
+) -> None:
+    """Expose the committed clip coverage while a render batch is running."""
+    with SessionLocal() as db:
+        job = db.execute(select(Job).where(Job.id == job_id)).scalars().first()
+        if job is None:
+            raise ValueError(f"Job {job_id} not found while updating render progress")
+        timing = dict(job.pipeline_timing or {})
+        timing["render_total_count"] = total_count
+        timing["render_persisted_count"] = persisted_count
+        job.pipeline_timing = timing
+        db.commit()
+
+
 def _render_one_manifest(
     *,
     manifest: RenderManifest,
     output_dir: Path,
     job_id_str: str,
 ) -> dict:
-    """Execute a single FFmpeg render inside a thread-pool worker.
+    """Execute a single FFmpeg render.
 
-    Each invocation runs in its own thread with its own FFmpeg subprocess.
-    The output goes to a shared temp directory (filenames are unique per
-    manifest so no collisions).
+    The caller runs manifests sequentially and persists each successful
+    artifact before invoking this function for the next manifest.
 
     After a successful render, the C2PA v2.3 manifest is computed and
     embedded into the MP4 as metadata (fast remux, no re-encode). The
@@ -563,7 +557,7 @@ def _render_one_manifest(
     artifact is self-authenticating.
     """
     log.info(
-        "render_worker: parallel start candidate=%s platform=%s",
+        "render_worker: render start candidate=%s platform=%s",
         manifest.candidate_id,
         manifest.platform,
     )
@@ -605,7 +599,7 @@ def _render_one_manifest(
         }
     except Exception as exc:
         log.exception(
-            "render_worker: parallel crash candidate=%s job=%s",
+            "render_worker: render crash candidate=%s job=%s",
             manifest.candidate_id,
             job_id_str,
         )
@@ -804,6 +798,12 @@ def _record_pipeline_timing(
             "render_batch_started": now_iso,
             "render_batch_completed": now_iso,
             "render_count": len(build_result.manifests),
+            "render_total_count": len(build_result.manifests),
+            "render_persisted_count": sum(
+                1
+                for task in all_results
+                if task.get("status") in {"succeeded", "replayed"}
+            ),
             "render_parallel_count": len(render_tasks),
             "render_total_elapsed_s": sum(elapsed_times) if elapsed_times else 0.0,
             "render_max_elapsed_s": max(elapsed_times) if elapsed_times else 0.0,
