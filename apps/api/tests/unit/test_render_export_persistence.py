@@ -157,6 +157,81 @@ def test_signed_video_urls_override_mime_and_disposition():
     assert expires == 900
 
 
+def test_legacy_preview_is_remuxed_to_cached_h264_faststart(
+    db_session: Session,
+):
+    from api.routers.exports import get_export_preview_url
+
+    job, render_job, _candidate = _make_render_rows(db_session, platform="youtube_shorts")
+    output = RenderOutput(
+        id=uuid.uuid4(),
+        render_job_id=render_job.id,
+        tenant_id=job.tenant_id,
+        r2_key="r2://bucket/legacy/clip.mp4",
+        aspect_ratio="9:16",
+        duration_s=16.0,
+        bytes=100,
+        output_metadata={},
+    )
+    db_session.add(output)
+    db_session.commit()
+
+    settings = type(
+        "Settings",
+        (),
+        {
+            "r2_account_id": "account",
+            "r2_access_key_id": "access",
+            "r2_secret_access_key": "secret",
+            "r2_bucket": "bucket",
+        },
+    )()
+    fake_client = type(
+        "FakeS3Client",
+        (),
+        {
+            "download_file": lambda self, bucket, key, destination: Path(destination).write_bytes(
+                b"legacy video"
+            )
+        },
+    )()
+    commands: list[list[str]] = []
+    tenant = db_session.get(Tenant, job.tenant_id)
+    assert tenant is not None
+
+    def fake_ffmpeg(args, **kwargs):
+        commands.append(args)
+        Path(args[-1]).write_bytes(b"browser compatible preview")
+
+    with (
+        patch("api.services.r2.head_object", return_value=None),
+        patch("api.services.r2.put_local_file") as put_preview,
+        patch("api.services.r2.is_r2_configured", return_value=True),
+        patch(
+            "api.services.r2.signed_get_url",
+            return_value="https://media.example/preview.mp4",
+        ) as sign,
+        patch("api.config.get_settings", return_value=settings),
+        patch("boto3.client", return_value=fake_client),
+        patch("api.routers.exports.subprocess.run", side_effect=fake_ffmpeg),
+    ):
+        result = get_export_preview_url(output.id, tenant, db_session)
+
+    assert result.preview_url == "https://media.example/preview.mp4"
+    assert put_preview.call_args.args[1] == f"previews/{output.id}/h264-faststart.mp4"
+    assert put_preview.call_args.kwargs["content_type"] == "video/mp4"
+    assert commands[0][commands[0].index("-c:v") + 1] == "libx264"
+    assert commands[0][commands[0].index("-pix_fmt") + 1] == "yuv420p"
+    assert commands[0][commands[0].index("-movflags") + 1] == "+faststart"
+    assert commands[0][commands[0].index("-threads") + 1] == "2"
+    sign.assert_called_once_with(
+        f"previews/{output.id}/h264-faststart.mp4",
+        expires_s=3600,
+        response_content_disposition="inline",
+        response_content_type="video/mp4",
+    )
+
+
 def test_clip_render_persists_one_output_and_export_on_retry(db_session: Session, tmp_path: Path):
     job, render_job, candidate = _make_render_rows(db_session, platform="youtube_shorts")
     mp4 = tmp_path / "clip.mp4"
