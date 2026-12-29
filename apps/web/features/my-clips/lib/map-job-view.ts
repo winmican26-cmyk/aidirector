@@ -1,3 +1,5 @@
+export const MAX_SHORT_FORM_PER_JOB = 6;
+export const MAX_LONG_FORM_PER_JOB = 2;
 /**
  * Pure mapper: `JobView` (API composite) → presentation shapes for the
  * My Clips screen (`Clip` / `Project`).
@@ -128,7 +130,7 @@ export function findExportLinkForCandidate(
 
 /** Map a JobView to the gallery's `Clip[]`. One clip per candidate. */
 export function mapJobViewToClips(view: JobView): Clip[] {
-  return view.candidates.map((candidate, index) => {
+  return [...view.candidates].sort((a, b) => Number(findExportLinkForCandidate(view, b.id) !== null) - Number(findExportLinkForCandidate(view, a.id) !== null)).slice(0, MAX_SHORT_FORM_PER_JOB).map((candidate, index) => {
     const fallback = fallbackInfo(candidate);
     const hasExport = findExportLinkForCandidate(view, candidate.id) !== null;
     const failedRender = view.render_jobs.some(
@@ -163,7 +165,7 @@ export function mapJobViewToProject(view: JobView): Project {
   return {
     videoName: view.upload.filename,
     uploadDate: formatDate(view.upload.created_at),
-    clipCount: view.candidates.length,
+    clipCount: Math.min(view.candidates.length, MAX_SHORT_FORM_PER_JOB),
     processingTime: pipelineDuration(view),
     platforms,
   };

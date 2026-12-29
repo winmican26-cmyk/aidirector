@@ -7,7 +7,7 @@ import { Button } from "@/design-system/Button";
 import { StatusDot } from "@/design-system/StatusDot";
 import { useJobView } from "@/hooks/useJobView";
 import { useApi } from "@/lib/api/runtime";
-import { formatBytes, formatRelativeTime, formatSeconds, shortenHash, shortenId } from "@/lib/format";
+import { formatBytes, formatRelativeTime, formatSeconds, shortenId } from "@/lib/format";
 import type { ExportArtifact, RenderJob, RenderOutput, RenderJobStatus } from "@/lib/api/types";
 import { downloadExport } from "@/services/export-download";
 import { toast } from "@/stores/toast-store";
@@ -163,9 +163,6 @@ function RenderRow({
         </div>
         {exportArtifact && (
           <div className="mt-2 grid gap-1 text-[10px] font-mono">
-            <Lineage label="content_hash" value={exportArtifact.content_hash} />
-            <Lineage label="export_hash" value={exportArtifact.export_hash} />
-            <Lineage label="storage_uri" value={exportArtifact.storage_uri} truncate />
           </div>
         )}
       </div>
@@ -194,16 +191,6 @@ function RenderRow({
   );
 }
 
-function Lineage({ label, value, truncate }: { label: string; value: string; truncate?: boolean }) {
-  return (
-    <div className="flex items-center gap-2 text-[color:var(--color-text-tertiary)]">
-      <span className="uppercase tracking-wider text-[9px] w-20 shrink-0">{label}</span>
-      <span className={`text-[color:var(--color-text-secondary)] ${truncate ? "truncate" : ""}`}>
-        {truncate ? value : shortenHash(value)}
-      </span>
-    </div>
-  );
-}
 
 function renderStatusToKey(status: RenderJobStatus): "queued" | "running" | "succeeded" | "failed" {
   if (status === "succeeded") return "succeeded";

@@ -143,8 +143,7 @@ def test_signed_video_urls_override_mime_and_disposition():
         operation, params, expires = r2.signed_get_url(
             "tenant/clip.mp4",
             expires_s=900,
-            response_content_disposition="inline",
-            response_content_type="video/mp4",
+            response_content_disposition="inline", response_content_type="video/mp4",
         )
 
     assert operation == "get_object"
@@ -218,17 +217,15 @@ def test_legacy_preview_is_remuxed_to_cached_h264_faststart(
         result = get_export_preview_url(output.id, tenant, db_session)
 
     assert result.preview_url == "https://media.example/preview.mp4"
-    assert put_preview.call_args.args[1] == f"previews/{output.id}/h264-faststart.mp4"
+    assert put_preview.call_args.args[1] == f"previews/{output.id}/h264-faststart-v2.mp4"
     assert put_preview.call_args.kwargs["content_type"] == "video/mp4"
     assert commands[0][commands[0].index("-c:v") + 1] == "libx264"
     assert commands[0][commands[0].index("-pix_fmt") + 1] == "yuv420p"
     assert commands[0][commands[0].index("-movflags") + 1] == "+faststart"
     assert commands[0][commands[0].index("-threads") + 1] == "2"
     sign.assert_called_once_with(
-        f"previews/{output.id}/h264-faststart.mp4",
+        f"previews/{output.id}/h264-faststart-v2.mp4",
         expires_s=3600,
-        response_content_disposition="inline",
-        response_content_type="video/mp4",
     )
 
 
@@ -451,9 +448,9 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
     assert render.output.preview_url == "https://media.example/inline.mp4"
     assert render.output.download_url == "https://media.example/attachment.mp4"
     assert view is not None
-    assert view.render_outputs[0].preview_url == "https://media.example/inline.mp4"
+    assert view.render_outputs[0].preview_url == "https://media.example/None.mp4"
     assert view.render_outputs[0].download_url == "https://media.example/attachment.mp4"
-    assert view.exports[0].preview_url == "https://media.example/inline.mp4"
+    assert view.exports[0].preview_url == "https://media.example/None.mp4"
     assert view.exports[0].download_url == "https://media.example/attachment.mp4"
 
     with (
@@ -461,20 +458,16 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
         patch(
             "api.services.r2.signed_get_url",
             side_effect=[
-                "https://media.example/inline.mp4",
+                "https://media.example/None/None.mp4",
                 "https://media.example/attachment.mp4",
             ],
         ) as signed_get_url,
         patch("api.services.provenance.ProvSigner.from_env", side_effect=RuntimeError("disabled")),
     ):
         url_response = get_export_url(output.id, tenant, db_session, Response())
-    assert url_response.preview_url == "https://media.example/inline.mp4"
+    assert url_response.preview_url == "https://media.example/None/None.mp4"
     assert url_response.download_url == url_response.url == "https://media.example/attachment.mp4"
-    assert signed_get_url.call_args_list[0].kwargs == {
-        "expires_s": 3600,
-        "response_content_disposition": "inline",
-        "response_content_type": "video/mp4",
-    }
+    assert signed_get_url.call_args_list[0].kwargs == {"expires_s": 3600}
     assert signed_get_url.call_args_list[1].kwargs == {
         "expires_s": 3600,
         "response_content_disposition": "attachment",

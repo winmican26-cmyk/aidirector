@@ -57,6 +57,7 @@ from api.models import (
 from api.services.billing import check_match_quota
 from api.schemas.job_view import JobEventsView, JobView
 from api.services.intel.omega_client import submodule_sha
+from api.services.coverage_report import build_coverage_report
 from api.services.job_view_service import build_job_events, build_job_view
 from api.services.queue import queue_for
 from api.services.usage_events import emit_usage_event
@@ -191,6 +192,15 @@ def get_job_view(job_id: uuid.UUID, tenant: TenantRowViaApiKeyOrJwt, db: DbSessi
     if view is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
     return view
+
+
+@router.get("/{job_id}/coverage")
+def get_job_coverage(job_id: uuid.UUID, tenant: TenantRowViaApiKeyOrJwt, db: DbSession) -> dict:
+    """Coverage report: counts, ready/uncovered candidates, timeline coverage."""
+    view = build_job_view(db, tenant=tenant, job_id=job_id)
+    if view is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
+    return build_coverage_report(view)
 
 
 @router.get("/{job_id}/events", response_model=JobEventsView)

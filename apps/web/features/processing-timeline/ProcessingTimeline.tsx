@@ -8,7 +8,7 @@ import { PipelineErrorCard } from "@/components/error-handling/PipelineErrorCard
 import { useJobView } from "@/hooks/useJobView";
 import { currentStage } from "@/services/pipeline-stages";
 import { useApi } from "@/lib/api/runtime";
-import { formatRelativeTime, shortenHash, shortenId } from "@/lib/format";
+import { formatRelativeTime } from "@/lib/format";
 
 interface Props {
   jobId: string;
@@ -68,7 +68,6 @@ export function ProcessingTimeline({ jobId }: Props) {
               {view.upload.filename}
             </h2>
             <p className="text-xs text-[color:var(--color-text-tertiary)] mt-1 font-mono uppercase tracking-wide">
-              job {shortenId(view.job.id)} · intel {shortenHash(view.job.intel_submodule_sha)} · created{" "}
               {formatRelativeTime(view.job.created_at)}
             </p>
           </div>
