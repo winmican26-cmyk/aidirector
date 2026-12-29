@@ -52,6 +52,7 @@ def get_export_preview_url(
     render_output_id: uuid.UUID,
     tenant: TenantRow,
     db: DbSession,
+    request: Request,
 ) -> ExportPreviewUrlResponse:
     """Return a browser-compatible preview rendition, converting legacy clips once."""
     output = db.execute(
@@ -144,7 +145,8 @@ def get_export_preview_url(
 
     expires_at = int(time.time()) + 3600
     token = _preview_token(render_output_id, expires_at)
-    preview_url = f"/api/exports/{render_output_id}/preview?expires_at={expires_at}&token={token}"
+    preview_path = f"/api/exports/{render_output_id}/preview?expires_at={expires_at}&token={token}"
+    preview_url = f"{str(request.base_url).rstrip('/')}{preview_path}"
     return ExportPreviewUrlResponse(
         preview_url=preview_url,
         render_output_id=str(render_output_id),
