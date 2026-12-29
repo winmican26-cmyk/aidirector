@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
+import time
 import subprocess
 import tempfile
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -18,6 +21,14 @@ from api.services import r2
 from api.services.provenance import ProvSigner
 
 log = logging.getLogger(__name__)
+
+
+
+def _preview_token(render_output_id: uuid.UUID, expires_at: int) -> str:
+    from api.config import get_settings
+    secret = get_settings().r2_secret_access_key or "preview"
+    msg = f"{render_output_id}:{expires_at}".encode()
+    return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
 
 router = APIRouter(prefix="/exports", tags=["exports"])
 
@@ -131,18 +142,39 @@ def get_export_preview_url(
                 ) from exc
             r2.put_local_file(preview_path, preview_key, content_type="video/mp4")
 
-    if r2.is_r2_configured():
-        preview_url = r2.signed_get_url(
-            preview_key,
-            expires_s=3600,
-        )
-    else:
-        preview_path = r2.local_mirror_path() / preview_key
-        preview_url = preview_path.as_uri()
+    expires_at = int(time.time()) + 3600
+    token = _preview_token(render_output_id, expires_at)
+    preview_url = f"/api/exports/{render_output_id}/preview?expires_at={expires_at}&token={token}"
     return ExportPreviewUrlResponse(
         preview_url=preview_url,
         render_output_id=str(render_output_id),
     )
+
+
+@router.get("/{render_output_id}/preview")
+def stream_export_preview(render_output_id: uuid.UUID, request: Request, expires_at: int = Query(...), token: str = Query(...)) -> Response:
+    if expires_at < int(time.time()) or not hmac.compare_digest(token, _preview_token(render_output_id, expires_at)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Preview link expired")
+    preview_key = f"previews/{render_output_id}/h264-faststart-v2.mp4"
+    data = r2.get_object(preview_key)
+    if data is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Preview not found")
+    total = len(data)
+    headers = {"Accept-Ranges": "bytes", "Content-Disposition": "inline"}
+    range_header = request.headers.get("range")
+    if range_header and range_header.startswith("bytes="):
+        start_s, _, end_s = range_header[6:].partition("-")
+        start = int(start_s) if start_s else 0
+        end = int(end_s) if end_s else total - 1
+        end = min(end, total - 1)
+        if start > end:
+            raise HTTPException(status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE, "Invalid range")
+        chunk = data[start:end + 1]
+        headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+        headers["Content-Length"] = str(len(chunk))
+        return Response(content=chunk, status_code=206, media_type="video/mp4", headers=headers)
+    headers["Content-Length"] = str(total)
+    return Response(content=data, media_type="video/mp4", headers=headers)
 
 
 @router.get("/{render_output_id}/url", response_model=ExportUrlResponse)
