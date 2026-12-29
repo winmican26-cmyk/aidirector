@@ -6,25 +6,29 @@ import { processUpload } from "./upload-service";
 
 describe("processUpload", () => {
   it("forwards the selected four-minute summary target to job creation", async () => {
-    const xhr = {
-      upload: {},
-      open: vi.fn(),
-      setRequestHeader: vi.fn(),
-      send: vi.fn(function (this: { onload?: () => void }) {
-        this.onload?.();
-      }),
-      status: 200,
-      onload: undefined as (() => void) | undefined,
-      timeout: 0,
-    };
-    vi.stubGlobal("XMLHttpRequest", vi.fn(() => xhr));
+    class SuccessfulXMLHttpRequest {
+      upload = {};
+      status = 0;
+      timeout = 0;
+      onload: (() => void) | null = null;
+      open = vi.fn();
+      setRequestHeader = vi.fn();
+      send = vi.fn(() => {
+        queueMicrotask(() => {
+          this.status = 200;
+          this.onload?.();
+        });
+      });
+    }
+    vi.stubGlobal("XMLHttpRequest", SuccessfulXMLHttpRequest);
     const createJob = vi.fn().mockResolvedValue({ id: "job-4" });
+    const completeUpload = vi.fn().mockResolvedValue(undefined);
     const endpoints = {
       presignUpload: vi.fn().mockResolvedValue({
         upload_id: "upload-4",
         url: "https://storage.example/upload",
       }),
-      completeUpload: vi.fn().mockResolvedValue(undefined),
+      completeUpload,
       createJob,
     } as unknown as Endpoints;
     const dispatch = vi.fn() as unknown as UploadDispatchFn;
@@ -40,6 +44,7 @@ describe("processUpload", () => {
       );
 
       expect(result).toEqual({ jobId: "job-4" });
+      expect(completeUpload).toHaveBeenCalledWith("upload-4");
       expect(createJob).toHaveBeenCalledWith({
         upload_id: "upload-4",
         intent: "analyze_summary_4",
