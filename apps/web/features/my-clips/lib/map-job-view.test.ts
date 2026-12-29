@@ -32,6 +32,92 @@ describe("mapJobViewToClips", () => {
     expect(withoutExport?.status).toBe("processing");
   });
 
+  it("keeps persisted chunk-two clips ready despite a failed earlier render attempt", () => {
+    const candidates = Array.from({ length: 12 }, (_, index) => ({
+      ...view.candidates[index % view.candidates.length],
+      id: `candidate-${index + 1}`,
+    }));
+    const renderJobs = [...view.render_jobs];
+    const renderOutputs = [...view.render_outputs];
+    const exports = [...view.exports];
+
+    for (let index = 6; index < 12; index += 1) {
+      const candidateId = candidates[index].id;
+      const failedRenderId = `failed-render-${index}`;
+      const succeededRenderId = `succeeded-render-${index}`;
+      const outputId = `chunk-two-output-${index}`;
+
+      renderJobs.push(
+        {
+          ...view.render_jobs[0],
+          id: failedRenderId,
+          candidate_id: candidateId,
+          status: "failed" as const,
+        },
+        {
+          ...view.render_jobs[0],
+          id: succeededRenderId,
+          candidate_id: candidateId,
+          status: "succeeded" as const,
+        },
+      );
+      renderOutputs.push({
+        ...view.render_outputs[0],
+        id: outputId,
+        render_job_id: succeededRenderId,
+      });
+      exports.push({
+        ...view.exports[0],
+        id: `chunk-two-export-${index}`,
+        render_output_id: outputId,
+      });
+    }
+
+    const chunkedView = {
+      ...view,
+      candidates,
+      render_jobs: renderJobs,
+      render_outputs: renderOutputs,
+      exports,
+    };
+    expect(mapJobViewToClips(chunkedView).slice(6).map((clip) => clip.status)).toEqual(
+      Array(6).fill("ready"),
+    );
+  });
+
+  it("marks chunk-two outputs ready when the job succeeded before export rows are linked", () => {
+    const candidates = Array.from({ length: 6 }, (_, index) => ({
+      ...view.candidates[index % view.candidates.length],
+      id: `chunk-two-candidate-${index}`,
+    }));
+    const renderJobs = candidates.map((candidate, index) => ({
+      ...view.render_jobs[0],
+      id: `chunk-two-render-${index}`,
+      candidate_id: candidate.id,
+      status: "succeeded" as const,
+    }));
+    const renderOutputs = renderJobs.map((renderJob, index) => ({
+      ...view.render_outputs[0],
+      id: `chunk-two-output-${index}`,
+      render_job_id: renderJob.id,
+      preview_url: `https://media.example/chunk-two-${index}.mp4`,
+    }));
+    const chunkedView = {
+      ...view,
+      candidates,
+      render_jobs: renderJobs,
+      render_outputs: renderOutputs,
+      exports: [],
+    };
+
+    expect(mapJobViewToClips(chunkedView).map((clip) => clip.status)).toEqual(
+      Array(6).fill("ready"),
+    );
+    expect(mapJobViewToClips(chunkedView)[0].videoUrl).toBe(
+      "https://media.example/chunk-two-0.mp4",
+    );
+  });
+
   it("derives a readable title from the scene kind", () => {
     const clips = mapJobViewToClips(view);
     expect(clips[0].title).toMatch(/Goal/i);

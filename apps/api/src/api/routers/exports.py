@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import subprocess
+import tempfile
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel
@@ -26,6 +29,122 @@ class ExportUrlResponse(BaseModel):
     expires_in_seconds: int = 3600
     render_output_id: str
     r2_key: str
+
+
+class ExportPreviewUrlResponse(BaseModel):
+    preview_url: str
+    render_output_id: str
+
+
+@router.get("/{render_output_id}/preview-url", response_model=ExportPreviewUrlResponse)
+def get_export_preview_url(
+    render_output_id: uuid.UUID,
+    tenant: TenantRow,
+    db: DbSession,
+) -> ExportPreviewUrlResponse:
+    """Return a browser-compatible preview rendition, converting legacy clips once."""
+    output = db.execute(
+        select(RenderOutput)
+        .join(RenderJob, RenderOutput.render_job_id == RenderJob.id)
+        .where(
+            RenderOutput.id == render_output_id,
+            RenderJob.tenant_id == tenant.id,
+        )
+    ).scalar_one_or_none()
+    if output is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Render output not found")
+    if not output.r2_key:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Render output has no storage URI",
+        )
+
+    try:
+        scheme, source_key = r2.parse_storage_uri(output.r2_key)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Invalid storage URI") from exc
+
+    preview_key = f"previews/{render_output_id}/h264-faststart.mp4"
+    if r2.head_object(preview_key) is None:
+        with tempfile.TemporaryDirectory(prefix="aidirector_preview_") as temp_dir:
+            source_path = Path(temp_dir) / "source.mp4"
+            preview_path = Path(temp_dir) / "preview.mp4"
+            if scheme == "local":
+                source_path = Path(source_key)
+                if not source_path.is_file():
+                    raise HTTPException(status.HTTP_404_NOT_FOUND, "Rendered source file not found")
+            else:
+                from api.config import get_settings
+                import boto3
+
+                settings = get_settings()
+                client = boto3.client(
+                    "s3",
+                    endpoint_url=f"https://{settings.r2_account_id}.r2.cloudflarestorage.com",
+                    aws_access_key_id=settings.r2_access_key_id,
+                    aws_secret_access_key=settings.r2_secret_access_key,
+                )
+                client.download_file(settings.r2_bucket, source_key, str(source_path))
+
+            try:
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-i",
+                        str(source_path),
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        "0:a:0?",
+                        "-c:v",
+                        "libx264",
+                        "-profile:v",
+                        "main",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-crf",
+                        "23",
+                        "-preset",
+                        "ultrafast",
+                        "-threads",
+                        "2",
+                        "-c:a",
+                        "aac",
+                        "-movflags",
+                        "+faststart",
+                        str(preview_path),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                log.exception("exports: preview conversion failed output=%s", render_output_id)
+                raise HTTPException(
+                    status.HTTP_502_BAD_GATEWAY,
+                    "Could not prepare a browser-compatible preview",
+                ) from exc
+            r2.put_local_file(preview_path, preview_key, content_type="video/mp4")
+
+    if r2.is_r2_configured():
+        preview_url = r2.signed_get_url(
+            preview_key,
+            expires_s=3600,
+            response_content_disposition="inline",
+            response_content_type="video/mp4",
+        )
+    else:
+        preview_path = r2.local_mirror_path() / preview_key
+        preview_url = preview_path.as_uri()
+    return ExportPreviewUrlResponse(
+        preview_url=preview_url,
+        render_output_id=str(render_output_id),
+    )
 
 
 @router.get("/{render_output_id}/url", response_model=ExportUrlResponse)

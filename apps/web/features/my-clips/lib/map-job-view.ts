@@ -9,7 +9,7 @@ import { formatSeconds } from "@/lib/format";
 import type { Clip, Project } from "@/features/my-clips/types";
 import type { ClipCandidate, JobView } from "@/lib/api/types";
 
-/** A downloadable render output for one candidate. */
+/** A persisted render output for one candidate. */
 export interface ClipExportLink {
   clipId: string;
   renderOutputId: string;
@@ -96,9 +96,9 @@ function pipelineDuration(view: JobView): string {
 }
 
 /**
- * Resolve the first download link (render output id + filename) for a
- * candidate. Prefers a succeeded render job; falls back to any render
- * job, then requires an export row.
+ * Resolve the persisted render output for a candidate. Prefers a
+ * succeeded render job; a succeeded output remains usable even if its
+ * export row has not been linked into this JobView yet.
  */
 export function findExportLinkForCandidate(
   view: JobView,
@@ -115,12 +115,12 @@ export function findExportLinkForCandidate(
         e.render_output_id === output.id &&
         (e.export_status === "uploaded" || e.export_status === "published"),
     );
-    if (!artifact) continue;
+    if (!artifact && renderJob.status !== "succeeded") continue;
     return {
       clipId: candidateId,
       renderOutputId: output.id,
-      filename: artifact.filename,
-      previewUrl: output.preview_url ?? artifact.preview_url ?? undefined,
+      filename: artifact?.filename,
+      previewUrl: output.preview_url ?? artifact?.preview_url ?? undefined,
     };
   }
   return null;
@@ -136,8 +136,8 @@ export function mapJobViewToClips(view: JobView): Clip[] {
     );
 
     let status: Clip["status"];
-    if (view.job.status === "failed" || failedRender) status = "failed";
-    else if (hasExport) status = "ready";
+    if (hasExport) status = "ready";
+    else if (view.job.status === "failed" || failedRender) status = "failed";
     else status = "processing";
 
     return {

@@ -77,10 +77,21 @@ export default function MyClipsPage() {
 
   // ── Handlers ──────────────────────────────────────────────
 
-  const handlePreview = useCallback((clip: Clip) => {
+  const handlePreview = useCallback(async (clip: Clip) => {
     setSelectedClip(clip);
     analytics.track("clip_preview_opened", { clipId: clip.id, clipTitle: clip.title });
-  }, []);
+    if (!view || !endpoints) return;
+    const link = findExportLinkForCandidate(view, clip.id);
+    if (!link) return;
+    try {
+      const result = await endpoints.getExportPreviewUrl(link.renderOutputId);
+      setSelectedClip((current) =>
+        current?.id === clip.id ? { ...current, videoUrl: result.preview_url } : current,
+      );
+    } catch {
+      toast.error("Preview unavailable", "Couldn't prepare this clip for browser playback.");
+    }
+  }, [endpoints, view]);
 
   const handleClosePreview = useCallback(() => {
     setSelectedClip(null);
@@ -95,9 +106,10 @@ export default function MyClipsPage() {
         toast.info("Not ready yet", "This clip hasn't been exported. Check back in a moment.");
         return;
       }
-      const ok = await downloadExport(endpoints, link.renderOutputId, link.filename);
+      const filename = link.filename ?? "clip.mp4";
+      const ok = await downloadExport(endpoints, link.renderOutputId, filename);
       if (ok) {
-        toast.success("Download started", link.filename);
+        toast.success("Download started", filename);
       } else {
         toast.error("Download unavailable", "Couldn't resolve a download link. Try again in a moment.");
       }

@@ -125,6 +125,13 @@ export class Endpoints {
     return this.client.get<ExportUrl>(`/api/exports/${renderOutputId}/url`);
   }
 
+  /** Resolve or prepare a browser-compatible preview rendition for a clip. */
+  getExportPreviewUrl(renderOutputId: string) {
+    return this.client.get<{ preview_url: string; render_output_id: string }>(
+      `/api/exports/${renderOutputId}/preview-url`,
+    );
+  }
+
   // --- DSR (GDPR) -------------------------------------------------------
   /**
    * Request account deletion. Returns deletion_scheduled_for date.
