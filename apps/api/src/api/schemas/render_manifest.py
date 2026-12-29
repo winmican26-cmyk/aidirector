@@ -94,7 +94,7 @@ class RenderManifest(BaseModel):
     render_style: RenderStyle
     caption_mode: CaptionMode
     crop_mode: CropStrategy
-    watermark: bool = True
+    watermark: bool = False
     watermark_text: str | None = None
     """Custom visible watermark text. If None, defaults to 'aidirector'.
 
@@ -104,7 +104,7 @@ class RenderManifest(BaseModel):
     watermark_position: str = "bottom-right"
     """Watermark position: 'bottom-right', 'bottom-left', 'top-right',
     'top-left'. Defaults to bottom-right for brand-safe placement."""
-    watermark_forensic: bool = True
+    watermark_forensic: bool = False
     """Enable invisible forensic watermark embedding.
 
     When True (default), a luminance-based forensic watermark encoding
