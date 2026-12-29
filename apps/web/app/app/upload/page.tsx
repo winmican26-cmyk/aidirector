@@ -54,7 +54,7 @@ export default function NewClipPage() {
   const [file, setFile] = useState<File | null>(null);
   const [videoType, setVideoType] = useState<VideoType | null>(null);
   const [platforms, setPlatforms] = useState<string[]>(["youtube_shorts"]);
-  const [clipCount, setClipCount] = useState(12); const [summaryMinutes, setSummaryMinutes] = useState(20);
+  const [clipCount, setClipCount] = useState(6); const [summaryMinutes, setSummaryMinutes] = useState(4);
   const [loading, setLoading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const { endpoints, mode } = useApi();
