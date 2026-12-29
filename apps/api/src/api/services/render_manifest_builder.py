@@ -135,7 +135,7 @@ def _build_one(
     watermark = variant.watermark and "watermark" in cap.capabilities
     watermark_text: str | None = None
     watermark_position: str = "bottom-right"
-    watermark_forensic: bool = True
+    watermark_forensic: bool = False
     if variant.watermark_config:
         watermark_text = variant.watermark_config.text
         watermark_position = variant.watermark_config.position
