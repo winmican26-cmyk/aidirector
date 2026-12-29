@@ -14,7 +14,26 @@ LONG_FORM_PHASES = [
 ]
 
 
-MANDATORY_EVENT_TYPES = {"goal", "likely_goal_moment", "penalty", "likely_penalty_kick", "red_card", "likely_red_card_moment"}; DIVERSITY_QUOTAS = {"likely_save_like_aftermath": 4, "likely_dribble_breakthrough": 4, "likely_shot_like_action": 6, "likely_tackle_action": 4, "likely_foul_or_hard_tackle": 4, "likely_yellow_card_moment": 4, "likely_cutback_or_final_pass": 4, "likely_cross_like_delivery": 4, "likely_scramble_box_action": 4}; EVENT_IMPORTANCE = { EVENT_IMPORTANCE = {
+MANDATORY_EVENT_TYPES = {
+    "goal",
+    "likely_goal_moment",
+    "penalty",
+    "likely_penalty_kick",
+    "red_card",
+    "likely_red_card_moment",
+}
+DIVERSITY_QUOTAS = {
+    "likely_save_like_aftermath": 4,
+    "likely_dribble_breakthrough": 4,
+    "likely_shot_like_action": 6,
+    "likely_tackle_action": 4,
+    "likely_foul_or_hard_tackle": 4,
+    "likely_yellow_card_moment": 4,
+    "likely_cutback_or_final_pass": 4,
+    "likely_cross_like_delivery": 4,
+    "likely_scramble_box_action": 4,
+}
+EVENT_IMPORTANCE = {
     "likely_goal_moment":              1.0,
     "goal":                            1.0,
     "likely_penalty_kick":             0.95,

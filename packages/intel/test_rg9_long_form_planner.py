@@ -1,9 +1,16 @@
 from football_pipeline.config import PipelineConfig
+from football_pipeline import long_form_planner
 from football_pipeline.long_form_planner import (
     LONG_FORM_PHASES,
     build_long_form_plan,
     merge_long_form_catalog,
 )
+
+
+def test_long_form_planner_imports_event_policy_constants():
+    assert "goal" in long_form_planner.MANDATORY_EVENT_TYPES
+    assert long_form_planner.DIVERSITY_QUOTAS["likely_shot_like_action"] == 6
+    assert long_form_planner.EVENT_IMPORTANCE["likely_goal_moment"] == 1.0
 
 
 def _catalog_item(index: int, **overrides):
