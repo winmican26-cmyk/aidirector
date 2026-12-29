@@ -1,4 +1,5 @@
 from __future__ import annotations
+from types import SimpleNamespace
 
 import uuid
 import logging
@@ -214,9 +215,9 @@ def test_legacy_preview_is_remuxed_to_cached_h264_faststart(
         patch("boto3.client", return_value=fake_client),
         patch("api.routers.exports.subprocess.run", side_effect=fake_ffmpeg),
     ):
-        result = get_export_preview_url(output.id, tenant, db_session)
+        result = get_export_preview_url(output.id, tenant, db_session, SimpleNamespace(base_url="https://api.example/"))
 
-    assert result.preview_url.startswith(f"/api/exports/{output.id}/preview?expires_at=")
+    assert result.preview_url.startswith(f"https://api.example/api/exports/{output.id}/preview?expires_at=")
     assert put_preview.call_args.args[1] == f"previews/{output.id}/h264-faststart-v2.mp4"
     assert put_preview.call_args.kwargs["content_type"] == "video/mp4"
     assert commands[0][commands[0].index("-c:v") + 1] == "libx264"
