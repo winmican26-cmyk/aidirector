@@ -590,7 +590,7 @@ def _resolve_intel_path() -> Path:
 
 def _summary_minutes(intent: str) -> int:
     suffix = intent.removeprefix("analyze_summary_")
-    return int(suffix) if suffix in {"10", "20", "30"} else 20
+    return int(suffix) if suffix in {"4", "10", "20", "30"} else 20
 
 
 def _normalized_score(clip: dict, key: str) -> float:
@@ -600,8 +600,8 @@ def _normalized_score(clip: dict, key: str) -> float:
     return min(1.0, max(0.0, value))
 
 
-def _summary_target_range(intent: str) -> tuple[float, float]:
-    target_s = float(_summary_minutes(intent) * 60)
+def _summary_target_range(intent: str, source_duration_s: float | None = None) -> tuple[float, float]:
+    target_s = float(_summary_minutes(intent) * 60); target_s = min(target_s, max(60.0, target_s * source_duration_s / 5400.0)) if source_duration_s and source_duration_s < 2400 else target_s
     return target_s, target_s + 120.0
 
 
