@@ -314,7 +314,7 @@ def run_analysis(payload: dict) -> dict:
                                     "aspect_ratio": "9:16",
                                     "duration_cap": 60.0,
                                     "caption_safe_zone": True,
-                                    "watermark": True,
+                                    "watermark": False,
                                     "variant_id": "yt-shorts-v1",
                                 },
                                 {
@@ -322,7 +322,7 @@ def run_analysis(payload: dict) -> dict:
                                     "aspect_ratio": "9:16",
                                     "duration_cap": 60.0,
                                     "caption_safe_zone": True,
-                                    "watermark": True,
+                                    "watermark": False,
                                     "variant_id": "tt-v1",
                                 },
                                 {
@@ -330,7 +330,7 @@ def run_analysis(payload: dict) -> dict:
                                     "aspect_ratio": "9:16",
                                     "duration_cap": 90.0,
                                     "caption_safe_zone": True,
-                                    "watermark": True,
+                                    "watermark": False,
                                     "variant_id": "ig-v1",
                                 },
                             ],
