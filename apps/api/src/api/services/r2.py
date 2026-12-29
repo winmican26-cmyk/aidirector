@@ -208,7 +208,13 @@ def presign_get(key: str, expires_s: int = 3600) -> str:
     return signed_get_url(key, expires_s=expires_s)
 
 
-def signed_get_url(key: str, *, expires_s: int = 3600) -> str:
+def signed_get_url(
+    key: str,
+    *,
+    expires_s: int = 3600,
+    response_content_disposition: str | None = None,
+    response_content_type: str | None = None,
+) -> str:
     """Time-bounded download URL.
 
     In R2 mode: real boto3 presign.
@@ -222,14 +228,25 @@ def signed_get_url(key: str, *, expires_s: int = 3600) -> str:
         abs_path = local_mirror_path() / key
         return f"local://{abs_path.as_posix()}"
     s = get_settings()
+    params = {"Bucket": s.r2_bucket, "Key": key}
+    if response_content_disposition:
+        params["ResponseContentDisposition"] = response_content_disposition
+    if response_content_type:
+        params["ResponseContentType"] = response_content_type
     return _client().generate_presigned_url(
         "get_object",
-        Params={"Bucket": s.r2_bucket, "Key": key},
+        Params=params,
         ExpiresIn=expires_s,
     )
 
 
-def storage_url(storage_uri: str, *, expires_s: int = 3600) -> str | None:
+def storage_url(
+    storage_uri: str,
+    *,
+    expires_s: int = 3600,
+    response_content_disposition: str | None = None,
+    response_content_type: str | None = None,
+) -> str | None:
     """Resolve a persisted storage URI to a browser-usable preview URL."""
     scheme, key_or_path = parse_storage_uri(storage_uri)
     if scheme == "local":
@@ -241,7 +258,12 @@ def storage_url(storage_uri: str, *, expires_s: int = 3600) -> str | None:
         return f"{settings.r2_public_base_url.rstrip('/')}/{quote(key_or_path, safe='/')}"
     if not is_r2_configured():
         return None
-    return signed_get_url(key_or_path, expires_s=expires_s)
+    return signed_get_url(
+        key_or_path,
+        expires_s=expires_s,
+        response_content_disposition=response_content_disposition,
+        response_content_type=response_content_type,
+    )
 
 
 def delete_object(key: str) -> bool:

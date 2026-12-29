@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -122,6 +123,38 @@ def _mock_upload(path: Path, key: str, *, content_type: str | None = None) -> Up
         bytes=path.stat().st_size,
         verified=True,
     )
+
+
+def test_signed_video_urls_override_mime_and_disposition():
+    from api.services import r2
+
+    client = SimpleNamespace(
+        generate_presigned_url=lambda operation, *, Params, ExpiresIn: (
+            operation,
+            Params,
+            ExpiresIn,
+        )
+    )
+    with (
+        patch("api.services.r2.is_r2_configured", return_value=True),
+        patch("api.services.r2.get_settings", return_value=SimpleNamespace(r2_bucket="bucket")),
+        patch("api.services.r2._client", return_value=client),
+    ):
+        operation, params, expires = r2.signed_get_url(
+            "tenant/clip.mp4",
+            expires_s=900,
+            response_content_disposition="inline",
+            response_content_type="video/mp4",
+        )
+
+    assert operation == "get_object"
+    assert params == {
+        "Bucket": "bucket",
+        "Key": "tenant/clip.mp4",
+        "ResponseContentDisposition": "inline",
+        "ResponseContentType": "video/mp4",
+    }
+    assert expires == 900
 
 
 def test_clip_render_persists_one_output_and_export_on_retry(db_session: Session, tmp_path: Path):
@@ -326,7 +359,12 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
 
     tenant = db_session.get(Tenant, job.tenant_id)
     assert tenant is not None
-    with patch("api.services.r2.storage_url", return_value="https://media.example/signed.mp4"):
+    with patch(
+        "api.services.r2.storage_url",
+        side_effect=lambda uri, *, response_content_disposition=None, **kwargs: (
+            f"https://media.example/{response_content_disposition}.mp4"
+        ),
+    ):
         view = build_job_view(db_session, tenant=tenant, job_id=job.id)
         render = _serialize(db_session, render_job)
 
@@ -335,18 +373,38 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
     assert export.artifact_metadata["kind"] == "long_form"
     assert export.artifact_metadata["summary_minutes"] == 20
     assert render.output is not None
-    assert render.output.preview_url == "https://media.example/signed.mp4"
-    assert render.output.download_url == render.output.preview_url
+    assert render.output.preview_url == "https://media.example/inline.mp4"
+    assert render.output.download_url == "https://media.example/attachment.mp4"
     assert view is not None
-    assert view.render_outputs[0].download_url == "https://media.example/signed.mp4"
-    assert view.exports[0].preview_url == "https://media.example/signed.mp4"
+    assert view.render_outputs[0].preview_url == "https://media.example/inline.mp4"
+    assert view.render_outputs[0].download_url == "https://media.example/attachment.mp4"
+    assert view.exports[0].preview_url == "https://media.example/inline.mp4"
+    assert view.exports[0].download_url == "https://media.example/attachment.mp4"
 
     with (
         patch("api.services.r2.head_object", return_value={"ContentLength": mp4.stat().st_size}),
-        patch("api.services.r2.signed_get_url", return_value="https://media.example/signed.mp4"),
+        patch(
+            "api.services.r2.signed_get_url",
+            side_effect=[
+                "https://media.example/inline.mp4",
+                "https://media.example/attachment.mp4",
+            ],
+        ) as signed_get_url,
+        patch("api.services.provenance.ProvSigner.from_env", side_effect=RuntimeError("disabled")),
     ):
         url_response = get_export_url(output.id, tenant, db_session, Response())
-    assert url_response.preview_url == url_response.download_url == url_response.url
+    assert url_response.preview_url == "https://media.example/inline.mp4"
+    assert url_response.download_url == url_response.url == "https://media.example/attachment.mp4"
+    assert signed_get_url.call_args_list[0].kwargs == {
+        "expires_s": 3600,
+        "response_content_disposition": "inline",
+        "response_content_type": "video/mp4",
+    }
+    assert signed_get_url.call_args_list[1].kwargs == {
+        "expires_s": 3600,
+        "response_content_disposition": "attachment",
+        "response_content_type": "video/mp4",
+    }
 
 
 @pytest.mark.parametrize(

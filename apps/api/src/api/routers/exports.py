@@ -100,7 +100,18 @@ def get_export_url(
             "File not found in storage — it may have been deleted",
         )
 
-    download_url = r2.signed_get_url(key_or_path, expires_s=3600)
+    preview_url = r2.signed_get_url(
+        key_or_path,
+        expires_s=3600,
+        response_content_disposition="inline",
+        response_content_type="video/mp4",
+    )
+    download_url = r2.signed_get_url(
+        key_or_path,
+        expires_s=3600,
+        response_content_disposition="attachment",
+        response_content_type="video/mp4",
+    )
 
     # Attach provenance headers + write C2PA sidecar if signing is configured
     try:
@@ -170,7 +181,7 @@ def get_export_url(
 
     return ExportUrlResponse(
         url=download_url,
-        preview_url=download_url,
+        preview_url=preview_url,
         download_url=download_url,
         expires_in_seconds=3600,
         render_output_id=str(render_output_id),

@@ -77,6 +77,14 @@ class TestDryRun:
             result = render_clip(m, output_dir=tmp_path, dry_run=True)
         assert m.output_filename in result.command[-1]
 
+    def test_mp4_uses_h264_and_faststart_for_progressive_preview(self, tmp_path: Path):
+        m = _manifest()
+        with patch("shutil.which", return_value="/usr/bin/ffmpeg"):
+            result = render_clip(m, output_dir=tmp_path, dry_run=True)
+        assert result.command[result.command.index("-c:v") + 1] == "libx264"
+        movflags_index = result.command.index("-movflags")
+        assert result.command[movflags_index + 1] == "+faststart"
+
     def test_same_manifest_same_command(self, tmp_path: Path):
         m = _manifest()
         with patch("shutil.which", return_value="/usr/bin/ffmpeg"):
