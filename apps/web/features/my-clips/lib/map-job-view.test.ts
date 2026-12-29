@@ -80,7 +80,7 @@ describe("mapJobViewToClips", () => {
       render_outputs: renderOutputs,
       exports,
     };
-    expect(mapJobViewToClips(chunkedView).slice(6).map((clip) => clip.status)).toEqual(
+    expect(mapJobViewToClips(chunkedView).map((clip) => clip.status)).toEqual(
       Array(6).fill("ready"),
     );
   });

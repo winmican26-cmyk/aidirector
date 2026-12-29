@@ -64,7 +64,7 @@ def get_export_preview_url(
     except ValueError as exc:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Invalid storage URI") from exc
 
-    preview_key = f"previews/{render_output_id}/h264-faststart.mp4"
+    preview_key = f"previews/{render_output_id}/h264-faststart-v2.mp4"
     if r2.head_object(preview_key) is None:
         with tempfile.TemporaryDirectory(prefix="aidirector_preview_") as temp_dir:
             source_path = Path(temp_dir) / "source.mp4"
@@ -135,8 +135,6 @@ def get_export_preview_url(
         preview_url = r2.signed_get_url(
             preview_key,
             expires_s=3600,
-            response_content_disposition="inline",
-            response_content_type="video/mp4",
         )
     else:
         preview_path = r2.local_mirror_path() / preview_key
@@ -222,8 +220,6 @@ def get_export_url(
     preview_url = r2.signed_get_url(
         key_or_path,
         expires_s=3600,
-        response_content_disposition="inline",
-        response_content_type="video/mp4",
     )
     download_url = r2.signed_get_url(
         key_or_path,

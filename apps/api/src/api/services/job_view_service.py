@@ -504,8 +504,6 @@ def _render_output_view(ro: RenderOutput) -> RenderOutputView:
     preview_url = (
         storage_url(
             ro.r2_key,
-            response_content_disposition="inline",
-            response_content_type="video/mp4",
         )
         if ro.r2_key
         else None
@@ -539,8 +537,6 @@ def _export_view(e: ExportArtifact) -> ExportArtifactView:
     preview_url = (
         storage_url(
             e.storage_uri,
-            response_content_disposition="inline",
-            response_content_type="video/mp4",
         )
         if e.storage_uri
         else None

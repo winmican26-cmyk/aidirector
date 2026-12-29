@@ -38,8 +38,10 @@ export const ClipCard = memo(function ClipCard({
       onClick={() => onPreview(clip)}
       className={cn("flex flex-col", className)}
     >
-      <div className="aspect-video rounded-xl bg-[color:var(--color-surface-3)] border border-[color:var(--color-border-soft)] flex items-center justify-center mb-4 overflow-hidden">
-        {clip.thumbnailUrl ? (
+      <div className="aspect-[9/16] max-h-[420px] w-full bg-black rounded-xl bg-[color:var(--color-surface-3)] border border-[color:var(--color-border-soft)] flex items-center justify-center mb-4 overflow-hidden">
+        {clip.videoUrl && clip.status === "ready" ? (
+            <video src={clip.videoUrl} poster={clip.thumbnailUrl || undefined} controls preload="metadata" playsInline aria-label={clip.title} className="h-full w-full object-contain bg-black" onClick={(event) => event.stopPropagation()} />
+          ) : clip.thumbnailUrl ? (
           <img src={clip.thumbnailUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
         ) : (
           <div className="text-center">
