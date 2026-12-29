@@ -23,7 +23,8 @@ const cspDirectives = [
   "worker-src 'self' blob:",
   "child-src 'self' blob:",
   // Images: allow self + data URIs + Google user avatars + R2 public bucket
-  "img-src 'self' data: blob: https://*.cloudflare.com https://lh3.googleusercontent.com",
+  "img-src 'self' data: blob: https://*.cloudflare.com https://*.r2.cloudflarestorage.com https://lh3.googleusercontent.com",
+  `media-src 'self' blob: https://*.r2.cloudflarestorage.com ${configuredApiOrigin}`,
   // Fonts: self only
   "font-src 'self'",
   // Connect: API + Firebase Auth + Google APIs + Sentry + Stripe
