@@ -126,10 +126,15 @@ export class Endpoints {
   }
 
   /** Resolve or prepare a browser-compatible preview rendition for a clip. */
-  getExportPreviewUrl(renderOutputId: string) {
-    return this.client.get<{ preview_url: string; render_output_id: string }>(
+  async getExportPreviewUrl(renderOutputId: string) {
+    const res = await this.client.get<{ preview_url: string; render_output_id: string }>(
       `/api/exports/${renderOutputId}/preview-url`,
     );
+    if (res.preview_url.startsWith("/")) {
+      const base = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
+      return { ...res, preview_url: `${base}${res.preview_url}` };
+    }
+    return res;
   }
 
   // --- DSR (GDPR) -------------------------------------------------------

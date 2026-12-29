@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useState } from "react";
 import { cn } from "@/features/design-system/utils/cn";
 import {
   StatusBadge,
@@ -15,6 +15,7 @@ interface ClipCardProps {
   clip: Clip;
   onPreview: (clip: Clip) => void;
   onDownload: (clip: Clip) => void;
+  onPlayInline?: (clip: Clip) => Promise<string | null>;
   className?: string;
 }
 
@@ -30,8 +31,17 @@ export const ClipCard = memo(function ClipCard({
   clip,
   onPreview,
   onDownload,
+  onPlayInline,
   className,
 }: ClipCardProps) {
+  const [inlineSrc, setInlineSrc] = useState<string | null>(null);
+  const [loadingInline, setLoadingInline] = useState(false);
+  const playInline = async (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!onPlayInline || loadingInline) return;
+    setLoadingInline(true);
+    try { const url = await onPlayInline(clip); if (url) setInlineSrc(url); } finally { setLoadingInline(false); }
+  };
   return (
     <Card
       hoverable
@@ -39,8 +49,13 @@ export const ClipCard = memo(function ClipCard({
       className={cn("flex flex-col", className)}
     >
       <div className="aspect-[9/16] max-h-[420px] w-full bg-black rounded-xl bg-[color:var(--color-surface-3)] border border-[color:var(--color-border-soft)] flex items-center justify-center mb-4 overflow-hidden">
-        {clip.videoUrl && clip.status === "ready" ? (
-            <video src={clip.videoUrl} poster={clip.thumbnailUrl || undefined} controls preload="metadata" playsInline aria-label={clip.title} className="h-full w-full object-contain bg-black" onClick={(event) => event.stopPropagation()} />
+        {inlineSrc ? (
+            <video autoPlay src={inlineSrc ?? undefined} poster={clip.thumbnailUrl || undefined} controls preload="metadata" playsInline aria-label={clip.title} className="h-full w-full object-contain bg-black" onClick={(event) => event.stopPropagation()} />
+          ) : clip.status === "ready" && onPlayInline ? (
+            <button type="button" onClick={playInline} aria-label={`Play ${clip.title}`} className="relative block h-full w-full">
+              {clip.thumbnailUrl ? <img src={clip.thumbnailUrl} alt={clip.title} className="h-full w-full object-cover" /> : null}
+              <span className="absolute inset-0 flex items-center justify-center text-5xl text-white drop-shadow">{loadingInline ? "…" : "▶"}</span>
+            </button>
           ) : clip.thumbnailUrl ? (
           <img src={clip.thumbnailUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
         ) : (

@@ -216,17 +216,13 @@ def test_legacy_preview_is_remuxed_to_cached_h264_faststart(
     ):
         result = get_export_preview_url(output.id, tenant, db_session)
 
-    assert result.preview_url == "https://media.example/preview.mp4"
+    assert result.preview_url.startswith(f"/api/exports/{output.id}/preview?expires_at=")
     assert put_preview.call_args.args[1] == f"previews/{output.id}/h264-faststart-v2.mp4"
     assert put_preview.call_args.kwargs["content_type"] == "video/mp4"
     assert commands[0][commands[0].index("-c:v") + 1] == "libx264"
     assert commands[0][commands[0].index("-pix_fmt") + 1] == "yuv420p"
     assert commands[0][commands[0].index("-movflags") + 1] == "+faststart"
     assert commands[0][commands[0].index("-threads") + 1] == "2"
-    sign.assert_called_once_with(
-        f"previews/{output.id}/h264-faststart-v2.mp4",
-        expires_s=3600,
-    )
 
 
 def test_clip_render_persists_one_output_and_export_on_retry(db_session: Session, tmp_path: Path):

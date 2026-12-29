@@ -97,6 +97,13 @@ export default function MyClipsPage() {
     setSelectedClip(null);
   }, []);
 
+  const handlePlayInline = async (clip: Clip): Promise<string | null> => {
+    if (!view || !endpoints) return null;
+    const link = findExportLinkForCandidate(view, clip.id);
+    if (!link) return null;
+    try { const res = await endpoints.getExportPreviewUrl(link.renderOutputId); return res.preview_url; } catch { return null; }
+  };
+
   const handleDownload = useCallback(
     async (clip: Clip) => {
       analytics.track("download_clicked", { clipId: clip.id, clipTitle: clip.title });
@@ -274,7 +281,7 @@ export default function MyClipsPage() {
               key={clip.id}
               clip={clip}
               onPreview={handlePreview}
-              onDownload={handleDownload}
+              onDownload={handleDownload} onPlayInline={handlePlayInline}
             />
           ))}
         </div>
