@@ -424,6 +424,8 @@ def _build_ffmpeg_command(ffmpeg: str, manifest: RenderManifest, output_path: Pa
         f"{manifest.bitrate_kbps}k",
         "-pix_fmt",
         "yuv420p",
+        "-movflags",
+        "+faststart",
     ]
 
     if afilters:

@@ -501,7 +501,24 @@ def _render_job_view(rj: RenderJob) -> RenderJobView:
 def _render_output_view(ro: RenderOutput) -> RenderOutputView:
     from api.services.r2 import storage_url
 
-    url = storage_url(ro.r2_key) if ro.r2_key else None
+    preview_url = (
+        storage_url(
+            ro.r2_key,
+            response_content_disposition="inline",
+            response_content_type="video/mp4",
+        )
+        if ro.r2_key
+        else None
+    )
+    download_url = (
+        storage_url(
+            ro.r2_key,
+            response_content_disposition="attachment",
+            response_content_type="video/mp4",
+        )
+        if ro.r2_key
+        else None
+    )
     return RenderOutputView(
         id=str(ro.id),
         render_job_id=str(ro.render_job_id),
@@ -511,15 +528,32 @@ def _render_output_view(ro: RenderOutput) -> RenderOutputView:
         duration_s=ro.duration_s,
         bytes=ro.bytes,
         output_metadata=ro.output_metadata or {},
-        preview_url=url,
-        download_url=url,
+        preview_url=preview_url,
+        download_url=download_url,
     )
 
 
 def _export_view(e: ExportArtifact) -> ExportArtifactView:
     from api.services.r2 import storage_url
 
-    url = storage_url(e.storage_uri) if e.storage_uri else None
+    preview_url = (
+        storage_url(
+            e.storage_uri,
+            response_content_disposition="inline",
+            response_content_type="video/mp4",
+        )
+        if e.storage_uri
+        else None
+    )
+    download_url = (
+        storage_url(
+            e.storage_uri,
+            response_content_disposition="attachment",
+            response_content_type="video/mp4",
+        )
+        if e.storage_uri
+        else None
+    )
     return ExportArtifactView(
         id=str(e.id),
         tenant_id=str(e.tenant_id),
@@ -533,8 +567,8 @@ def _export_view(e: ExportArtifact) -> ExportArtifactView:
         filename=e.filename,
         storage_uri=e.storage_uri,
         artifact_metadata=e.artifact_metadata or {},
-        preview_url=url,
-        download_url=url,
+        preview_url=preview_url,
+        download_url=download_url,
         published_at=e.published_at.isoformat() if e.published_at else None,
         created_at=e.created_at.isoformat(),
     )

@@ -80,7 +80,24 @@ def _serialize(db: DbSession, rj: RenderJob) -> RenderJobOut:
     if output_row is not None:
         from api.services.r2 import storage_url
 
-        url = storage_url(output_row.r2_key) if output_row.r2_key else None
+        preview_url = (
+            storage_url(
+                output_row.r2_key,
+                response_content_disposition="inline",
+                response_content_type="video/mp4",
+            )
+            if output_row.r2_key
+            else None
+        )
+        download_url = (
+            storage_url(
+                output_row.r2_key,
+                response_content_disposition="attachment",
+                response_content_type="video/mp4",
+            )
+            if output_row.r2_key
+            else None
+        )
         output = RenderOutputOut(
             id=str(output_row.id),
             r2_key=output_row.r2_key,
@@ -88,8 +105,8 @@ def _serialize(db: DbSession, rj: RenderJob) -> RenderJobOut:
             duration_s=output_row.duration_s,
             bytes=output_row.bytes,
             output_metadata=output_row.output_metadata or {},
-            preview_url=url,
-            download_url=url,
+            preview_url=preview_url,
+            download_url=download_url,
         )
 
     return RenderJobOut(
