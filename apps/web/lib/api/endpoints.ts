@@ -4,6 +4,7 @@
  * it does and not for the HTTP verb.
  */
 import type { ApiClient } from "./client";
+import { getApiBaseUrl } from "./runtime";
 import type {
   ApiKey,
   ApiKeyCreated,
@@ -130,9 +131,11 @@ export class Endpoints {
     const res = await this.client.get<{ preview_url: string; render_output_id: string }>(
       `/api/exports/${renderOutputId}/preview-url`,
     );
-    if (res.preview_url.startsWith("/")) {
-      const base = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
-      return { ...res, preview_url: `${base}${res.preview_url}` };
+    const marker = "/api/exports/";
+    const idx = res.preview_url.indexOf(marker);
+    if (idx >= 0) {
+      const base = getApiBaseUrl().replace(/\/$/, "");
+      return { ...res, preview_url: `${base}${res.preview_url.slice(idx)}` };
     }
     return res;
   }
