@@ -157,6 +157,7 @@ def _execute_render_job(payload: dict) -> dict:
 
     source_path = Path(source_path_str) if source_path_str else None
     srt_output_dir = Path(srt_dir_str) if srt_dir_str else None
+    output_dir = Path(tempfile.mkdtemp(prefix="aidirector_render_"))
 
     if SessionLocal is None:
         raise RuntimeError("DATABASE_URL not configured — cannot open DB session")
@@ -191,26 +192,19 @@ def _execute_render_job(payload: dict) -> dict:
         upload = db.execute(select(Upload).where(Upload.id == job.upload_id)).scalars().first()
         tenant_slug = str(job.tenant_id)[:8]
 
-        # Use a temp dir for SRTs when caller doesn't provide one.
-        _tmp_ctx = None
         if srt_output_dir is None and source_path is not None:
-            _tmp_ctx = tempfile.TemporaryDirectory(prefix="aidirector_srt_")
-            srt_output_dir = Path(_tmp_ctx.name)
+            srt_output_dir = output_dir / "captions"
+            srt_output_dir.mkdir(parents=True, exist_ok=True)
 
-        try:
-            build_result: ManifestBuildResult = build_manifests(
-                plan=plan,
-                source_uri=source_uri,
-                tenant_id=str(job.tenant_id),
-                tenant_slug=tenant_slug,
-                source_path=None,  # skip ASR enrichment in render (memory)
-                source_duration_s=source_duration_s or (upload.duration_s if upload else None),
-                srt_output_dir=srt_output_dir,
-            )
-        finally:
-            if _tmp_ctx is not None:
-                _tmp_ctx.cleanup()
-                srt_output_dir = None
+        build_result: ManifestBuildResult = build_manifests(
+            plan=plan,
+            source_uri=source_uri,
+            tenant_id=str(job.tenant_id),
+            tenant_slug=tenant_slug,
+            source_path=source_path,
+            source_duration_s=source_duration_s or (upload.duration_s if upload else None),
+            srt_output_dir=srt_output_dir,
+        )
 
         job_id_str = str(job_id)
         log.info(
@@ -335,7 +329,6 @@ def _execute_render_job(payload: dict) -> dict:
     # committed before the next FFmpeg process starts, so retries can
     # resume from the first missing clip without losing prior exports.
     # ------------------------------------------------------------------
-    output_dir = Path(tempfile.mkdtemp(prefix="aidirector_render_"))
     render_tasks: list[dict] = []
     completed_results: list[dict] = []
     for manifest, ik in zip(pending_manifests, pending_keys):
@@ -394,6 +387,12 @@ def _execute_render_job(payload: dict) -> dict:
                         output_metadata={
                             "renderer": manifest.renderer,
                             "format": manifest.output_container,
+                            "caption_status": manifest.execution_metadata.get(
+                                "caption_status", "not_attempted"
+                            ),
+                            "caption_engine": manifest.execution_metadata.get(
+                                "caption_engine", "none"
+                            ),
                         },
                         manifest=manifest,
                         result=result,

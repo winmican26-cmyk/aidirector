@@ -1,9 +1,8 @@
 """ASR helper — turns a slice of a video into a burn-ready .srt file.
 
-Uses `faster-whisper` (CTranslate2 inference) when available because it's
-the lightest CPU path that still produces usable per-segment timestamps.
-Falls back to a one-line "transcription unavailable" SRT so the renderer
-still has a file to burn — the burn pipeline never silently no-ops.
+Uses Deepgram when configured, then optional local faster-whisper. When
+neither produces captions it records a fallback result; callers do not burn
+the placeholder text into the rendered video.
 
 The slice (start..end) is extracted with ffmpeg into a temporary wav so the
 model sees only the relevant audio, and so the returned SRT timestamps are
@@ -18,6 +17,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
+
 log = logging.getLogger(__name__)
 
 # Cached module instance — loading the tiny.en model takes ~1.5s on a cold
@@ -29,7 +30,7 @@ _MODEL_SIZE = "tiny.en"
 @dataclass(frozen=True)
 class TranscriptionResult:
     srt_path: Path
-    engine: str  # "faster-whisper" | "fallback"
+    engine: str  # "deepgram" | "faster-whisper" | "fallback"
     segments: int
     duration_s: float
 
@@ -126,15 +127,35 @@ def transcribe_to_srt(
     On success: `out_srt` contains real per-segment captions with
     clip-relative timestamps starting at 00:00:00,000.
 
-    On failure (no faster-whisper, no audio, model crash): writes a single-
-    cue fallback SRT so the renderer's `subtitles=` filter still finds a
-    file. `fallback_text` controls what that cue says; default is a clear
-    "Transcription unavailable" notice.
+    On failure (no provider, no audio, model crash): writes a single-cue
+    fallback SRT for diagnostics. Render manifests omit that placeholder.
+    `fallback_text` controls its contents.
     """
     out_srt.parent.mkdir(parents=True, exist_ok=True)
     duration = max(0.0, end_s - start_s)
 
-    model = _load_model()
+    from api.config import get_settings
+
+    deepgram_api_key = get_settings().deepgram_api_key.strip()
+    if deepgram_api_key:
+        with tempfile.TemporaryDirectory(prefix="aidirector_asr_") as td:
+            wav = Path(td) / "slice.wav"
+            try:
+                _extract_audio_slice(source, start_s, end_s, wav, ffmpeg_bin=ffmpeg_bin)
+                cues = _transcribe_with_deepgram(wav, deepgram_api_key, language=language)
+                _write_cues(out_srt, cues)
+                return TranscriptionResult(out_srt, "deepgram", len(cues), duration)
+            except Exception as exc:
+                log.warning(
+                    "transcribe: Deepgram unavailable; trying local ASR (%s)",
+                    type(exc).__name__,
+                )
+
+    try:
+        model = _load_model()
+    except Exception as exc:
+        log.warning("transcribe: local ASR unavailable (%s)", type(exc).__name__)
+        model = None
     if model is None:
         msg = fallback_text or "[transcription unavailable — install faster-whisper]"
         log.warning("transcribe: faster-whisper unavailable; writing fallback SRT for %s", source)
@@ -189,3 +210,76 @@ def transcribe_to_srt(
         lines.append("")
     out_srt.write_text("\n".join(lines), encoding="utf-8")
     return TranscriptionResult(out_srt, "faster-whisper", len(cues), duration)
+
+
+def _transcribe_with_deepgram(
+    wav_path: Path,
+    api_key: str,
+    *,
+    language: str,
+) -> list[tuple[float, float, str]]:
+    response = httpx.post(
+        "https://api.deepgram.com/v1/listen",
+        params={
+            "model": "nova-3",
+            "language": language,
+            "smart_format": "true",
+            "utterances": "true",
+        },
+        headers={
+            "Authorization": f"Token {api_key}",
+            "Content-Type": "audio/wav",
+        },
+        content=wav_path.read_bytes(),
+        timeout=90.0,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    utterances = payload.get("results", {}).get("utterances", [])
+    cues = [
+        (
+            max(0.0, float(item["start"])),
+            max(float(item["start"]) + 0.1, float(item["end"])),
+            str(item.get("transcript") or "").strip(),
+        )
+        for item in utterances
+        if str(item.get("transcript") or "").strip()
+    ]
+    if cues:
+        return cues
+
+    channels = payload.get("results", {}).get("channels", [])
+    alternatives = channels[0].get("alternatives", []) if channels else []
+    words = alternatives[0].get("words", []) if alternatives else []
+    grouped: list[tuple[float, float, str]] = []
+    for offset in range(0, len(words), 6):
+        batch = words[offset : offset + 6]
+        text = " ".join(
+            str(word.get("punctuated_word") or word.get("word") or "").strip()
+            for word in batch
+        ).strip()
+        if text:
+            grouped.append(
+                (
+                    max(0.0, float(batch[0]["start"])),
+                    max(float(batch[0]["start"]) + 0.1, float(batch[-1]["end"])),
+                    text,
+                )
+            )
+    if not grouped:
+        raise RuntimeError("Deepgram returned no caption segments")
+    return grouped
+
+
+def _write_cues(out_srt: Path, cues: list[tuple[float, float, str]]) -> None:
+    lines: list[str] = []
+    for index, (start_s, end_s, text) in enumerate(cues, start=1):
+        lines.extend(
+            [
+                str(index),
+                f"{_format_srt_ts(start_s)} --> {_format_srt_ts(end_s)}",
+                text,
+                "",
+            ]
+        )
+    out_srt.write_text("\n".join(lines), encoding="utf-8")

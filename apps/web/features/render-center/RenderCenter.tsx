@@ -204,6 +204,8 @@ function RenderRow({
   const displayName = isMatchSummary
     ? `Match summary · ${String(output?.output_metadata.summary_minutes ?? "")} min`
     : exportArtifact?.filename ?? `render_${shortenId(job.id)}`;
+  const captionStatus = output?.output_metadata.caption_status;
+  const captionEngine = output?.output_metadata.caption_engine;
   return (
     <div className="rounded-xl bg-[color:var(--color-surface-2)] border border-[color:var(--color-border-soft)] p-4 flex items-center gap-4">
       <div className="hidden sm:flex h-16 w-12 rounded-lg overflow-hidden bg-gradient-to-br from-[color:var(--color-surface-3)] to-[color:var(--color-surface-1)] items-center justify-center shrink-0">
@@ -216,6 +218,13 @@ function RenderRow({
             {job.status}
           </Badge>
           {job.pipeline && <Badge tone="muted">{job.pipeline.replace(/_/g, " ")}</Badge>}
+          {typeof captionStatus === "string" && captionStatus !== "not_attempted" && (
+            <Badge tone="muted">
+              {captionStatus === "generated"
+                ? `Captions · ${String(captionEngine ?? "ASR")}`
+                : "Captions unavailable"}
+            </Badge>
+          )}
         </div>
         <div className="mt-1 flex items-center gap-3 flex-wrap text-[11px] font-mono uppercase tracking-wider text-[color:var(--color-text-tertiary)]">
           <span>{output ? formatBytes(output.bytes) : "—"}</span>

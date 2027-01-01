@@ -1,5 +1,6 @@
 """Unit tests for services/transcribe.py — no ffmpeg or faster-whisper required."""
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -67,6 +68,52 @@ class TestWriteFallbackSrt:
 
 
 class TestTranscribeToSrt:
+    def test_deepgram_is_preferred_and_writes_real_caption_cues(self, tmp_path: Path):
+        srt = tmp_path / "out.srt"
+        def write_fake_wav(_source, _start, _end, wav_path, **_kwargs):
+            wav_path.write_bytes(b"wav")
+
+        response = MagicMock()
+        response.json.return_value = {
+            "results": {
+                "utterances": [
+                    {"start": 0.2, "end": 1.4, "transcript": "A goal from midfield."}
+                ]
+            }
+        }
+        with (
+            patch("api.config.get_settings", return_value=SimpleNamespace(deepgram_api_key="x")),
+            patch("api.services.transcribe._extract_audio_slice", side_effect=write_fake_wav),
+            patch("api.services.transcribe.httpx.post", return_value=response) as deepgram,
+            patch("api.services.transcribe._load_model", side_effect=AssertionError("local ASR used")),
+        ):
+            result = transcribe_to_srt(Path("/fake/source.mp4"), 10.0, 15.0, srt)
+
+        assert result.engine == "deepgram"
+        assert result.segments == 1
+        assert "A goal from midfield." in srt.read_text(encoding="utf-8")
+        assert deepgram.call_args.kwargs["headers"]["Authorization"] == "Token x"
+
+    def test_deepgram_failure_degrades_to_no_captions_when_local_asr_is_absent(
+        self, tmp_path: Path
+    ):
+        srt = tmp_path / "out.srt"
+        def write_fake_wav(_source, _start, _end, wav_path, **_kwargs):
+            wav_path.write_bytes(b"wav")
+
+        response = MagicMock()
+        response.raise_for_status.side_effect = RuntimeError("provider unavailable")
+        with (
+            patch("api.config.get_settings", return_value=SimpleNamespace(deepgram_api_key="x")),
+            patch("api.services.transcribe._extract_audio_slice", side_effect=write_fake_wav),
+            patch("api.services.transcribe.httpx.post", return_value=response),
+            patch("api.services.transcribe._load_model", return_value=None),
+        ):
+            result = transcribe_to_srt(Path("/fake/source.mp4"), 0.0, 5.0, srt)
+
+        assert result.engine == "fallback"
+        assert result.segments == 1
+
     def test_fallback_when_no_model(self, tmp_path: Path):
         """When faster-whisper is not installed, fallback SRT is written."""
         srt = tmp_path / "out.srt"
