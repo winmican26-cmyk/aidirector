@@ -3,6 +3,8 @@ from types import SimpleNamespace
 
 import uuid
 import logging
+import os
+import subprocess
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -981,3 +983,29 @@ def test_upload_completion_failure_persists_visible_error(db_session: Session):
     assert error.value.status_code == 422
     assert upload.status == "failed"
     assert "not found in storage" in upload.upload_metadata["error"]
+
+
+def test_worker_entrypoint_consumes_render_cpu_queue(tmp_path: Path):
+    rq = tmp_path / "rq"
+    captured_args = tmp_path / "rq-args"
+    rq.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RQ_ARGS"\n')
+    rq.chmod(0o755)
+    worker_entrypoint = Path(__file__).resolve().parents[2] / "start-worker.sh"
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "REDIS_URL": "redis://example.test/0",
+        "RQ_ARGS": str(captured_args),
+    }
+
+    subprocess.run(["sh", str(worker_entrypoint)], check=True, env=env)
+
+    assert captured_args.read_text().splitlines() == [
+        "worker",
+        "--url",
+        "redis://example.test/0",
+        "q:render-cpu",
+        "q:cv",
+        "q:llm",
+        "q:export",
+    ]
