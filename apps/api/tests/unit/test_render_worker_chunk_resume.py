@@ -195,15 +195,18 @@ def test_render_worker_persists_each_clip_before_next_and_resumes_missing_clips(
         lambda *_args, **_kwargs: None,
     )
     monkeypatch.setattr("api.services.billing.record_meter_for_tenant", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(
-        "api.services.r2.put_local_file",
-        lambda path, key, **_: UploadResult(
+    uploaded_keys: list[str] = []
+
+    def mock_upload(path, key, **_):
+        uploaded_keys.append(key)
+        return UploadResult(
             storage_uri=f"r2://aidirector/{key}",
             key=key,
             bytes=path.stat().st_size,
             verified=True,
-        ),
-    )
+        )
+
+    monkeypatch.setattr("api.services.r2.put_local_file", mock_upload)
 
     payload = {"job_id": str(job_id), "source_uri": "source.mp4"}
     with pytest.raises(RuntimeError, match="1 clip render"):
@@ -221,6 +224,7 @@ def test_render_worker_persists_each_clip_before_next_and_resumes_missing_clips(
         ]
         assert failed_chunk["status"] == "failed"
         assert failed_chunk["error"] == "temporary render failure"
+    assert len(uploaded_keys) == 1
 
     result = render_worker._execute_render_job(payload)
 
@@ -230,6 +234,7 @@ def test_render_worker_persists_each_clip_before_next_and_resumes_missing_clips(
         str(candidate_ids[1]),
     ]
     assert result["parallel"] is False
+    assert len(uploaded_keys) == 2
     with render_db() as db:
         assert db.execute(select(func.count(RenderOutput.id))).scalar_one() == 2
         assert db.execute(select(func.count(ExportArtifact.id))).scalar_one() == 2
