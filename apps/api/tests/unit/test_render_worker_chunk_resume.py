@@ -620,3 +620,21 @@ def test_upload_analysis_plan_render_exports_and_job_view_end_to_end(
         assert job.pipeline_timing["stages"]["plan"]["status"] == "succeeded"
         assert job.pipeline_timing["stages"]["render"]["status"] == "succeeded"
         assert job.pipeline_timing["stages"]["long_form_upload"]["status"] == "succeeded"
+        job.status = JobStatus.RETRYING.value
+        db.commit()
+
+    replay = render_worker._execute_render_job(
+        {
+            "job_id": str(job_id),
+            "source_uri": str(source_path),
+            "source_path": str(source_path),
+        }
+    )
+    assert replay["renders"]
+    assert len(clip_render_calls) == 3
+    assert len(summary_render_calls) == 1
+    assert len(transcription_calls) == 1
+    with render_db() as db:
+        assert db.execute(select(func.count(RenderJob.id))).scalar_one() == 4
+        assert db.execute(select(func.count(RenderOutput.id))).scalar_one() == 4
+        assert db.execute(select(func.count(ExportArtifact.id))).scalar_one() == 4

@@ -204,6 +204,7 @@ def _execute_render_job(payload: dict) -> dict:
             srt_output_dir = output_dir / "captions"
             srt_output_dir.mkdir(parents=True, exist_ok=True)
 
+        skip_caption_candidate_ids = _fully_persisted_candidate_ids(db, job, plan)
         build_result: ManifestBuildResult = build_manifests(
             plan=plan,
             source_uri=source_uri,
@@ -212,6 +213,7 @@ def _execute_render_job(payload: dict) -> dict:
             source_path=source_path,
             source_duration_s=source_duration_s or (upload.duration_s if upload else None),
             srt_output_dir=srt_output_dir,
+            skip_caption_candidate_ids=skip_caption_candidate_ids,
         )
 
         job_id_str = str(job_id)
@@ -265,10 +267,12 @@ def _execute_render_job(payload: dict) -> dict:
             set_pipeline_stage(
                 job,
                 f"captions:{manifest.candidate_id}",
-                "succeeded" if caption_status == "generated" else "degraded",
+                "succeeded"
+                if caption_status in {"generated", "persisted"}
+                else "degraded",
                 error=(
                     None
-                    if caption_status == "generated"
+                    if caption_status in {"generated", "persisted"}
                     else "Captions unavailable; render will continue without caption burn-in."
                 ),
                 details={"status": caption_status, "engine": caption_engine},
@@ -618,6 +622,55 @@ def _update_render_progress(
         timing["render_persisted_count"] = persisted_count
         job.pipeline_timing = timing
         db.commit()
+
+
+def _fully_persisted_candidate_ids(
+    db, job: Job, plan: DirectorPlanContract
+) -> set[str]:
+    """Avoid re-running ASR for candidates whose every variant is already exported."""
+    renders = db.execute(select(RenderJob).where(RenderJob.job_id == job.id)).scalars().all()
+    if not renders:
+        return set()
+    render_by_id = {render.id: render for render in renders}
+    outputs = (
+        db.execute(
+            select(RenderOutput).where(
+                RenderOutput.render_job_id.in_(list(render_by_id)),
+                RenderOutput.tenant_id == job.tenant_id,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    output_to_render = {output.id: output.render_job_id for output in outputs}
+    output_ids = list(output_to_render)
+    if not output_ids:
+        return set()
+    exports = (
+        db.execute(
+            select(ExportArtifact).where(
+                ExportArtifact.render_output_id.in_(output_ids),
+                ExportArtifact.export_status.in_(("uploaded", "published")),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    persisted = set()
+    for artifact in exports:
+        render_id = output_to_render.get(artifact.render_output_id)
+        render = render_by_id.get(render_id)
+        if render and render.status == RenderJobStatus.SUCCEEDED.value:
+            persisted.add((str(render.candidate_id), str(render.platform)))
+    return {
+        candidate.candidate_id
+        for candidate in getattr(plan, "selected_candidates", [])
+        if candidate.variants
+        and all(
+            (candidate.candidate_id, variant.platform) in persisted
+            for variant in candidate.variants
+        )
+    }
 
 
 def _render_and_persist_summary(

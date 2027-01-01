@@ -61,6 +61,7 @@ def build_manifests(
     source_path: Path | None = None,
     source_duration_s: float | None = None,
     srt_output_dir: Path | None = None,
+    skip_caption_candidate_ids: set[str] | None = None,
 ) -> ManifestBuildResult:
     """Convert all variants in a DirectorPlan into RenderManifest objects.
 
@@ -91,6 +92,7 @@ def build_manifests(
                 source_duration_s=source_duration_s,
                 srt_output_dir=srt_output_dir,
                 overlay_cache=overlay_cache,
+                skip_caption_candidate_ids=skip_caption_candidate_ids or set(),
             )
             result = validate_manifest(manifest)
             if not result.compatible:
@@ -116,6 +118,7 @@ def _build_one(
     source_duration_s: float | None = None,
     srt_output_dir: Path | None = None,
     overlay_cache: dict[str, tuple[str | None, str | None, dict[str, str]]] | None = None,
+    skip_caption_candidate_ids: set[str] | None = None,
 ) -> RenderManifest:
     preset = get_preset(variant.platform)
     width, height = preset["resolution"]
@@ -151,7 +154,9 @@ def _build_one(
     title: str | None = None
     subtitle_uri: str | None = None
     caption_status = {"status": "not_attempted", "engine": "none"}
-    if source_path is not None and srt_output_dir is not None:
+    if candidate.candidate_id in (skip_caption_candidate_ids or set()):
+        caption_status = {"status": "persisted", "engine": "cached"}
+    elif source_path is not None and srt_output_dir is not None:
         if overlay_cache is not None and candidate.candidate_id in overlay_cache:
             title, subtitle_uri, caption_status = overlay_cache[candidate.candidate_id]
         else:
