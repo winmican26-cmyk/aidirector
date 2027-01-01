@@ -14,12 +14,12 @@ migration that backfills the version on existing rows.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from api.content_types import ContentType
 
-DIRECTOR_PLAN_VERSION = "1"
+DIRECTOR_PLAN_VERSION = "2"
 
 PlatformTarget = Literal[
     "youtube_shorts",
@@ -89,6 +89,28 @@ class SelectedCandidate(BaseModel):
     variants: list[Variant]
 
 
+class SummarySegmentPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: str
+    order: int = Field(ge=0)
+    event_type: str
+    start_s: float = Field(ge=0.0)
+    end_s: float = Field(gt=0.0)
+    reason: str
+    required: bool = False
+
+
+class SummaryPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = "1"
+    target_duration_s: float = Field(gt=0.0)
+    source_duration_s: float = Field(gt=0.0)
+    output_limit: int = Field(default=2, ge=1, le=2)
+    segments: list[SummarySegmentPlan] = Field(default_factory=list)
+
+
 class DirectorPlan(BaseModel):
     """The full plan for a single upload/job."""
 
@@ -103,6 +125,8 @@ class DirectorPlan(BaseModel):
     platform_targets: list[PlatformTarget]
     selected_candidates: list[SelectedCandidate]
     cost_estimate_cents: int = Field(ge=0)
+    summary_plan: SummaryPlan | None = None
+    event_coverage: dict[str, Any] = Field(default_factory=dict)
 
 
 class RenderResult(BaseModel):

@@ -12,12 +12,10 @@ Returns a summary dict (stored in rq Job.result for polling).
 Pipeline:
   1. Load Job + Upload from DB
   2. Download source file from R2 → /tmp/
-  3. Run OmegaClips intelligence → Scene + ClipCandidate rows
-  4. Call Director Agent LLM (or deterministic fallback) → DirectorPlan
-  5. Persist Scene, ClipCandidate, and DirectorPlan rows
-  6. Persist the downloadable long-form summary
-  7. Enqueue selected clip renders to q:render-cpu
-  8. The render worker marks the job succeeded after all exports persist
+  3. Run analysis-only OmegaClips intelligence → Scene + ClipCandidate rows
+  4. Build and persist the versioned DirectorPlan before any rendering
+  5. Enqueue q:render-cpu to render only the persisted DirectorPlan
+  6. The render worker marks the job succeeded after all exports persist
 """
 
 from __future__ import annotations
@@ -37,15 +35,12 @@ from api.db import SessionLocal
 from api.models import (
     ClipCandidate,
     DirectorPlan as DirectorPlanModel,
-    ExportArtifact,
     Job,
     JobStatus,
-    RenderJob,
-    RenderJobStatus,
-    RenderOutput,
     Upload,
     UsageEventType,
 )
+from api.schemas.director_plan import DIRECTOR_PLAN_VERSION
 from api.services.queue import queue_for
 from api.services.state_transitions import transition
 from api.services.usage_events import emit_usage_event
@@ -110,7 +105,7 @@ def run_analysis(payload: dict) -> dict:
             raise RuntimeError("R2 is not configured; refusing to create synthetic candidates")
 
         # Run OmegaClips FI-1→FI-13 intelligence
-        candidates, long_form_path, long_form_duration_s, omega_workspace = _run_omega_clips(
+        candidates, source_duration_s, omega_workspace = _run_omega_clips(
             job_id,
             source_path,
             log,
@@ -142,117 +137,15 @@ def run_analysis(payload: dict) -> dict:
                     "fallback_reason", "director did not return valid candidate selections"
                 )
 
-        # Persist analysis rows and the long-form export before queueing clips.
+        # Persist analysis rows and the full plan before queueing any renders.
         with SessionLocal() as db:
             job = db.execute(select(Job).where(Job.id == job_id)).scalar_one()
 
             # 1. Persist scenes + clip candidates
             _persist_analysis_result(db, job=job, candidates=candidates, log=log)
             db.flush()
-            candidate = db.execute(
-                select(ClipCandidate)
-                .where(ClipCandidate.job_id == job.id, ClipCandidate.tenant_id == job.tenant_id)
-                .order_by(ClipCandidate.created_at)
-                .limit(1)
-            ).scalar_one_or_none()
-            if candidate is None:
-                raise RuntimeError("OmegaClips produced no persisted clip candidate for its summary")
-
-            long_form_id = _uuid.uuid5(job.id, "long-form-summary")
-            long_form_render = db.get(RenderJob, long_form_id)
-            if long_form_render is None:
-                long_form_render = RenderJob(
-                    id=long_form_id,
-                    job_id=job.id,
-                    tenant_id=job.tenant_id,
-                    candidate_id=candidate.id,
-                    pipeline="long_form",
-                    platform="long_form",
-                    status=RenderJobStatus.QUEUED.value,
-                    settings={
-                        "kind": "long_form",
-                        "summary_minutes": _summary_minutes(job.intent),
-                        "target_duration_s": _summary_minutes(job.intent) * 60,
-                    },
-                    idempotency_key=None,
-                )
-                db.add(long_form_render)
-                db.flush()
-            else:
-                long_form_render.candidate_id = candidate.id
-                long_form_render.settings = {
-                    "kind": "long_form",
-                    "summary_minutes": _summary_minutes(job.intent),
-                    "target_duration_s": _summary_minutes(job.intent) * 60,
-                }
-
-            existing_summary_output = db.execute(
-                select(RenderOutput).where(RenderOutput.render_job_id == long_form_render.id)
-            ).scalar_one_or_none()
-            existing_summary_export = (
-                db.execute(
-                    select(ExportArtifact).where(
-                        ExportArtifact.render_output_id == existing_summary_output.id,
-                        ExportArtifact.export_status.in_(("uploaded", "published")),
-                    )
-                ).scalar_one_or_none()
-                if existing_summary_output is not None
-                else None
-            )
-            summary_already_persisted = (
-                long_form_render.status == RenderJobStatus.SUCCEEDED.value
-                and existing_summary_output is not None
-                and existing_summary_export is not None
-            )
-            if not summary_already_persisted:
-                if long_form_render.status == RenderJobStatus.FAILED.value:
-                    transition(
-                        db,
-                        long_form_render,
-                        RenderJobStatus.RETRYING.value,
-                        reason="long_form_retry",
-                    )
-                elif long_form_render.status == RenderJobStatus.SUCCEEDED.value:
-                    transition(
-                        db,
-                        long_form_render,
-                        RenderJobStatus.RETRYING.value,
-                        reason="long_form_export_missing",
-                    )
-                transition(
-                    db,
-                    long_form_render,
-                    RenderJobStatus.RENDERING.value,
-                    reason="long_form_started",
-                )
-            from api.services.render_output_persistence import persist_render_export
-
-            target_duration_s = _summary_minutes(job.intent) * 60
-            if not summary_already_persisted:
-                persist_render_export(
-                    db,
-                    job=job,
-                    render_job=long_form_render,
-                    candidate_id=candidate.id,
-                    platform="long_form",
-                    aspect_ratio="16:9",
-                    duration_s=long_form_duration_s or target_duration_s,
-                    content_bytes=long_form_path.stat().st_size,
-                    local_path=long_form_path,
-                    kind="long_form",
-                    filename="match_highlights.mp4",
-                    output_metadata={
-                        "format": "mp4",
-                        "summary_minutes": _summary_minutes(job.intent),
-                        "target_duration_s": target_duration_s,
-                    },
-                    artifact_metadata={
-                        "summary_minutes": _summary_minutes(job.intent),
-                        "target_duration_s": target_duration_s,
-                    },
-                )
-
-            # 2. Persist a DirectorPlan row so the render worker can read it
+            # Persist a DirectorPlan row so the render worker reads only this
+            # saved analysis result and never needs to rerun detection.
             candidate_ids = {clip["candidate_id"] for clip in candidates}
             selected = [
                 clip
@@ -272,6 +165,11 @@ def run_analysis(payload: dict) -> dict:
                 )
             except Exception:
                 _llm_model = "deepseek-chat"
+            summary_plan = _build_summary_plan(
+                candidates,
+                intent=job.intent,
+                source_duration_s=source_duration_s,
+            )
             plan_entry = DirectorPlanModel(
                 id=_uuid.uuid5(job.id, "director-plan"),
                 job_id=job.id,
@@ -279,7 +177,7 @@ def run_analysis(payload: dict) -> dict:
                 model=_llm_model,
                 prompt_version="v1",
                 plan_json={
-                    "version": "1",
+                    "version": DIRECTOR_PLAN_VERSION,
                     "upload_id": str(job.upload_id),
                     "job_id": str(job.id),
                     "model": _llm_model,
@@ -337,6 +235,8 @@ def run_analysis(payload: dict) -> dict:
                         }
                         for i, clip in enumerate(selected)
                     ],
+                    "summary_plan": summary_plan,
+                    "event_coverage": _detected_event_coverage(candidates),
                     "cost_estimate_cents": len(selected) * 9,
                 },
             )
@@ -593,6 +493,56 @@ def _summary_minutes(intent: str) -> int:
     return int(suffix) if suffix in {"4", "10", "20", "30"} else 20
 
 
+def _build_summary_plan(
+    candidates: list[dict],
+    *,
+    intent: str,
+    source_duration_s: float,
+) -> dict:
+    if not math.isfinite(source_duration_s) or source_duration_s <= 0:
+        raise ValueError("source duration must be positive and finite")
+    target_duration_s = min(float(_summary_minutes(intent) * 60), source_duration_s)
+    segments = []
+    for candidate in sorted(candidates, key=lambda item: float(item["start_s"])):
+        start_s = max(0.0, float(candidate["start_s"]))
+        end_s = min(source_duration_s, float(candidate["end_s"]))
+        if end_s <= start_s:
+            continue
+        event_type = str(candidate.get("label") or candidate.get("kind") or "highlight").lower()
+        segments.append(
+            {
+                "candidate_id": str(candidate["candidate_id"]),
+                "order": len(segments),
+                "event_type": event_type,
+                "start_s": start_s,
+                "end_s": end_s,
+                "reason": f"Detected {event_type} event",
+                "required": event_type == "goal",
+            }
+        )
+    if not segments:
+        raise RuntimeError("Cannot create a summary plan without valid detected segments")
+    return {
+        "version": "1",
+        "target_duration_s": target_duration_s,
+        "source_duration_s": source_duration_s,
+        "output_limit": 2,
+        "segments": segments,
+    }
+
+
+def _detected_event_coverage(candidates: list[dict]) -> dict:
+    counts: dict[str, int] = {}
+    for candidate in candidates:
+        event_type = str(candidate.get("label") or candidate.get("kind") or "highlight").lower()
+        counts[event_type] = counts.get(event_type, 0) + 1
+    return {
+        "detected_by_type": counts,
+        "planned_by_type": dict(counts),
+        "dropped_by_type": {},
+    }
+
+
 def _normalized_score(clip: dict, key: str) -> float:
     value = float(clip.get(key, clip.get("fi_score", 7.0)))
     if value > 1:
@@ -611,7 +561,7 @@ def _run_omega_clips(
     log,
     content_type: str = "football",
     intent: str = "analyze_summary_20",
-) -> tuple[list[dict], Path, float | None, Path]:
+) -> tuple[list[dict], float, Path]:
     """Run OmegaClips FI-1→FI-13 and normalize its event artifact."""
     if content_type == "podcast":
         raise RuntimeError("Podcast analysis requires a diarization/transcription adapter")
@@ -628,20 +578,11 @@ def _run_omega_clips(
     from football_pipeline.orchestrator import FootballPipelineOrchestrator
 
     workspace = Path(tempfile.mkdtemp(prefix=f"aidirector_omega_{job_id}_"))
-    target_duration_s, target_duration_max_s = _summary_target_range(intent)
-    config = PipelineConfig(
-        explicit_input_path=str(source_path),
-        workspace_dir=workspace,
-        pipeline_execution_mode="allow_fallback",
-        strict_real_blocks_synthetic_generation=True,
-        strict_real_blocks_reconstructed_outputs=True,
-        final_render_export_enabled=True,
-        long_form_enabled=True,
-        long_form_target_duration_min_sec=float(target_duration_s),
-        long_form_target_duration_max_sec=target_duration_max_s,
-        render_execution_enabled=True,
-        publishing_layer_enabled=False,
-        direct_publishing_enabled=False,
+    config = _analysis_only_pipeline_config(
+        PipelineConfig,
+        source_path=source_path,
+        workspace=workspace,
+        intent=intent,
     )
     result = FootballPipelineOrchestrator(cfg=config).run_full_pipeline(
         str(source_path), job_id=job_id, job_dir=workspace / job_id
@@ -669,42 +610,9 @@ def _run_omega_clips(
         )
         _require_publishable_detection(truth_source, truth_fallback_reason)
         log.info("scene_analysis: OmegaClips returned %d candidates for job=%s", len(events), job_id)
-        result_path = Path(str(result.get("long_form_output") or ""))
-        if result_path.is_file():
-            long_form_path = result_path
-        else:
-            long_form_candidates = list(
-                (workspace / job_id).rglob("match_highlights.mp4")
-            ) + list((Path(source_path).parent / "long_form").glob("match_highlights.mp4"))
-            if not long_form_candidates:
-                raise RuntimeError("OmegaClips did not produce long_form/match_highlights.mp4")
-            long_form_path = long_form_candidates[0]
-        duration_value = result.get("long_form_duration_sec")
-        long_form_duration_s = (
-            float(duration_value) if isinstance(duration_value, (int, float)) else None
-        )
-        if long_form_duration_s is None or long_form_duration_s <= 0:
-            long_form_duration_s = _probe_video_duration(long_form_path)
         source_duration_s = float(result.get("duration_sec") or 0)
-        target_min_s, target_max_s = _summary_target_range(intent)
-        if source_duration_s > 0:
-            target_min_s = min(target_min_s, source_duration_s)
-            target_max_s = min(target_max_s, source_duration_s)
-        if (
-            not math.isfinite(long_form_duration_s)
-            or long_form_duration_s < target_min_s - 5
-            or long_form_duration_s > target_max_s + 5
-        ):
-            raise RuntimeError(
-                f"Long-form output duration {long_form_duration_s:.1f}s is outside the "
-                f"requested {_summary_minutes(intent)} minute target range "
-                f"({target_min_s:.0f}-{target_max_s:.0f}s)"
-            )
-        log.info(
-            "scene_analysis: long-form summary ready path=%s target_minutes=%d",
-            long_form_path,
-            _summary_minutes(intent),
-        )
+        if not math.isfinite(source_duration_s) or source_duration_s <= 0:
+            raise RuntimeError("OmegaClips did not report a valid source video duration")
         candidates = []
         video_duration = float(result.get("duration_sec") or 0)
         for event in events:
@@ -736,12 +644,36 @@ def _run_omega_clips(
             )
         if not candidates:
             raise RuntimeError("OmegaClips produced no valid detector windows")
-        return candidates, long_form_path, long_form_duration_s, workspace
+        return candidates, source_duration_s, workspace
     except Exception:
         import shutil
 
         shutil.rmtree(workspace, ignore_errors=True)
         raise
+
+
+def _analysis_only_pipeline_config(
+    config_factory,
+    *,
+    source_path: Path,
+    workspace: Path,
+    intent: str,
+):
+    target_duration_s, target_duration_max_s = _summary_target_range(intent)
+    return config_factory(
+        explicit_input_path=str(source_path),
+        workspace_dir=workspace,
+        pipeline_execution_mode="allow_fallback",
+        strict_real_blocks_synthetic_generation=True,
+        strict_real_blocks_reconstructed_outputs=True,
+        final_render_export_enabled=False,
+        long_form_enabled=False,
+        long_form_target_duration_min_sec=float(target_duration_s),
+        long_form_target_duration_max_sec=target_duration_max_s,
+        render_execution_enabled=False,
+        publishing_layer_enabled=False,
+        direct_publishing_enabled=False,
+    )
 
 
 def _event_detection_provenance(

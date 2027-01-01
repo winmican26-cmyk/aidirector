@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import uuid
 import logging
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from fastapi import Response
@@ -25,11 +25,14 @@ from api.models import (
     Upload,
 )
 from api.models.base import Base
+from api.schemas.director_plan import DIRECTOR_PLAN_VERSION, SummaryPlan
 from api.schemas.render_manifest import RenderManifest
 from api.services.intel.render_plan_adapter import RenderExecutionResult
 from api.services.r2 import UploadResult
 from api.services.render_output_persistence import persist_render_export
 from workers.scene_analysis_worker import (
+    _analysis_only_pipeline_config,
+    _build_summary_plan,
     _event_detection_provenance,
     _persist_analysis_result,
     _reuse_existing_candidate_ids,
@@ -483,6 +486,62 @@ def test_summary_intent_sets_long_form_target(intent: str, expected: tuple[float
     assert _summary_target_range(intent) == expected
 
 
+def test_analysis_worker_config_disables_all_render_stages(tmp_path: Path):
+    observed = {}
+
+    def config_factory(**kwargs):
+        observed.update(kwargs)
+        return kwargs
+
+    _analysis_only_pipeline_config(
+        config_factory,
+        source_path=tmp_path / "source.mp4",
+        workspace=tmp_path,
+        intent="analyze_summary_4",
+    )
+
+    assert observed["final_render_export_enabled"] is False
+    assert observed["long_form_enabled"] is False
+    assert observed["render_execution_enabled"] is False
+    assert observed["long_form_target_duration_min_sec"] == 240
+    assert observed["long_form_target_duration_max_sec"] == 360
+
+
+def test_persisted_summary_plan_is_versioned_ordered_and_source_bounded():
+    candidates = [
+        {
+            "candidate_id": "goal-1",
+            "start_s": 50,
+            "end_s": 75,
+            "label": "goal",
+        },
+        {
+            "candidate_id": "tackle-1",
+            "start_s": 10,
+            "end_s": 20,
+            "label": "tackle",
+        },
+    ]
+
+    plan = _build_summary_plan(
+        candidates,
+        intent="analyze_summary_4",
+        source_duration_s=180,
+    )
+
+    assert plan["version"] == "1"
+    assert plan["target_duration_s"] == 180
+    validated = SummaryPlan.model_validate(plan)
+    assert validated.output_limit == 2
+    assert DIRECTOR_PLAN_VERSION == "2"
+    assert [segment["candidate_id"] for segment in plan["segments"]] == [
+        "tackle-1",
+        "goal-1",
+    ]
+    assert plan["segments"][1]["required"] is True
+    assert all(segment["end_s"] <= plan["source_duration_s"] for segment in plan["segments"])
+
+
 def test_render_worker_downloads_r2_source_before_ffmpeg(tmp_path: Path):
     settings = type(
         "Settings",
@@ -637,17 +696,19 @@ def test_retry_requeues_exportless_job_in_place(
         )
     )
     db_session.commit()
-    queue = type("FakeQueue", (), {"enqueue": lambda self, *args, **kwargs: None})()
+    queue = type("FakeQueue", (), {"enqueue": Mock()})()
 
     with (
         patch("api.routers.jobs.check_match_quota") as quota,
-        patch("api.routers.jobs.queue_for", return_value=queue),
+        patch("api.routers.jobs.queue_for", return_value=queue) as queue_for,
     ):
         retried = retry_job(job.id, tenant, db_session)
 
     assert retried.id == str(job.id)
     assert retried.status == "retrying"
     quota.assert_called_once()
+    assert queue_for.call_args.args == ("render-cpu",)
+    assert queue.enqueue.call_args.args[0] == "workers.render_worker.execute_render_job"
 
 
 def test_duplicate_in_flight_job_is_returned_only_after_quota_check(db_session: Session):
