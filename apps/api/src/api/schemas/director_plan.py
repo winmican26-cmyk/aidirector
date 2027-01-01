@@ -106,6 +106,7 @@ class SummaryPlan(BaseModel):
 
     version: str = "1"
     target_duration_s: float = Field(gt=0.0)
+    planned_duration_s: float | None = Field(default=None, gt=0.0)
     source_duration_s: float = Field(gt=0.0)
     output_limit: int = Field(default=2, ge=1, le=2)
     segments: list[SummarySegmentPlan] = Field(default_factory=list)

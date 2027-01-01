@@ -157,6 +157,9 @@ function CoverageStage({ label, stage }: { label: string; stage: EventCoverageSt
         {stage.dropped_events.length} dropped
         {stage.maximum_clips ? ` · cap ${stage.maximum_clips}` : ""}
         {stage.target_duration_s ? ` · target ${Math.round(stage.target_duration_s / 60)} min` : ""}
+        {stage.planned_duration_s
+          ? ` · planned ${Math.round(stage.planned_duration_s / 60)} min`
+          : ""}
       </p>
       {eventTypes.length > 0 && (
         <p className="mt-1 text-[11px] text-[color:var(--color-text-tertiary)]">

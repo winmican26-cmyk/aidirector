@@ -536,12 +536,49 @@ def test_persisted_summary_plan_is_versioned_ordered_and_source_bounded():
     validated = SummaryPlan.model_validate(plan)
     assert validated.output_limit == 2
     assert DIRECTOR_PLAN_VERSION == "2"
-    assert [segment["candidate_id"] for segment in plan["segments"]] == [
+    assert [
+        segment["candidate_id"]
+        for segment in plan["segments"]
+        if segment["event_type"] != "context"
+    ] == [
         "tackle-1",
         "goal-1",
     ]
-    assert plan["segments"][1]["required"] is True
+    assert plan["planned_duration_s"] == pytest.approx(180)
+    assert next(
+        segment for segment in plan["segments"] if segment["candidate_id"] == "goal-1"
+    )["required"] is True
     assert all(segment["end_s"] <= plan["source_duration_s"] for segment in plan["segments"])
+
+
+@pytest.mark.parametrize(
+    ("intent", "expected_duration"),
+    [
+        ("analyze_summary_4", 240.0),
+        ("analyze_summary_10", 600.0),
+        ("analyze_summary_20", 1200.0),
+        ("analyze_summary_30", 1800.0),
+    ],
+)
+def test_summary_plan_drives_actual_duration_with_source_cap(intent: str, expected_duration: float):
+    plan = _build_summary_plan(
+        [
+            {
+                "candidate_id": "goal-1",
+                "start_s": 300,
+                "end_s": 330,
+                "label": "goal",
+            }
+        ],
+        intent=intent,
+        source_duration_s=2400,
+    )
+
+    assert plan["target_duration_s"] == expected_duration
+    assert plan["planned_duration_s"] == pytest.approx(expected_duration)
+    assert sum(
+        segment["end_s"] - segment["start_s"] for segment in plan["segments"]
+    ) == pytest.approx(expected_duration)
 
 
 def test_render_worker_downloads_r2_source_before_ffmpeg(tmp_path: Path):

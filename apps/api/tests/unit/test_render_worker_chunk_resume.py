@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import create_engine, func, select
@@ -21,6 +22,7 @@ from api.models import (
     Upload,
 )
 from api.models.base import Base
+from api.schemas.director_plan import SummaryPlan
 from api.schemas.render_manifest import RenderManifest
 from api.services.intel.render_plan_adapter import RenderExecutionResult
 from api.services.render_manifest_builder import ManifestBuildResult
@@ -232,3 +234,176 @@ def test_render_worker_persists_each_clip_before_next_and_resumes_missing_clips(
         job = db.get(Job, job_id)
         assert job is not None
         assert job.pipeline_timing["render_persisted_count"] == 2
+
+
+def test_summary_video_command_concatenates_persisted_segments_with_audio(tmp_path: Path):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source")
+    output = tmp_path / "match_highlights.mp4"
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        if command[0] == "ffmpeg":
+            Path(command[-1]).write_bytes(b"summary mp4")
+            return SimpleNamespace(stdout="", stderr="")
+        if "-select_streams" in command:
+            return SimpleNamespace(stdout="0\n", stderr="")
+        return SimpleNamespace(stdout="120.0\n", stderr="")
+
+    segments = [
+        SimpleNamespace(start_s=10, end_s=40),
+        SimpleNamespace(start_s=60, end_s=150),
+    ]
+    with patch("workers.render_worker.subprocess.run", side_effect=run):
+        duration = render_worker._render_summary_video(
+            source_uri=str(source),
+            segments=segments,
+            output_path=output,
+        )
+
+    assert duration == 120.0
+    assert output.read_bytes() == b"summary mp4"
+    ffmpeg_command = next(command for command in calls if command[0] == "ffmpeg")
+    graph = ffmpeg_command[ffmpeg_command.index("-filter_complex") + 1]
+    assert "concat=n=2:v=1:a=1" in graph
+    assert "trim=start=10.000:end=40.000" in graph
+    assert "trim=start=60.000:end=150.000" in graph
+    assert "[outa]" in ffmpeg_command
+
+
+def test_summary_render_persists_one_export_and_skips_it_on_retry(
+    render_db, monkeypatch, tmp_path: Path
+):
+    from api.services.r2 import UploadResult
+
+    job_id = uuid.uuid4()
+    tenant_id = uuid.uuid4()
+    upload_id = uuid.uuid4()
+    candidate_id = uuid.uuid4()
+    with render_db() as db:
+        db.add(Tenant(id=tenant_id, slug="summary-test", name="Summary Test"))
+        db.flush()
+        db.add(
+            Upload(
+                id=upload_id,
+                tenant_id=tenant_id,
+                r2_key="tenant/source.mp4",
+                filename="source.mp4",
+                sport="football",
+                status="ready",
+            )
+        )
+        job = Job(
+            id=job_id,
+            tenant_id=tenant_id,
+            upload_id=upload_id,
+            intent="analyze_summary_4",
+            status="running",
+        )
+        db.add(job)
+        db.flush()
+        scene = Scene(
+            id=uuid.uuid4(),
+            job_id=job_id,
+            tenant_id=tenant_id,
+            t_start=10,
+            t_end=20,
+            kind="goal",
+        )
+        db.add(scene)
+        db.flush()
+        db.add(
+            ClipCandidate(
+                id=candidate_id,
+                job_id=job_id,
+                tenant_id=tenant_id,
+                scene_id=scene.id,
+                t_start=10,
+                t_end=20,
+            )
+        )
+        db.commit()
+
+    summary_plan = SummaryPlan.model_validate(
+        {
+            "target_duration_s": 240,
+            "planned_duration_s": 240,
+            "source_duration_s": 300,
+            "segments": [
+                {
+                    "candidate_id": str(candidate_id),
+                    "order": 0,
+                    "event_type": "goal",
+                    "start_s": 10,
+                    "end_s": 20,
+                    "reason": "Detected goal event",
+                    "required": True,
+                },
+                {
+                    "candidate_id": "context-0",
+                    "order": 1,
+                    "event_type": "context",
+                    "start_s": 30,
+                    "end_s": 260,
+                    "reason": "Match context",
+                    "required": False,
+                },
+            ],
+        }
+    )
+    plan = SimpleNamespace(version="2", summary_plan=summary_plan)
+    render_calls = []
+
+    def mock_summary(*, source_uri, segments, output_path):
+        render_calls.append((source_uri, segments))
+        output_path.write_bytes(b"rendered match highlights")
+        return 240.0
+
+    monkeypatch.setattr(render_worker, "SessionLocal", render_db)
+    monkeypatch.setattr(render_worker, "_render_summary_video", mock_summary)
+    monkeypatch.setattr(
+        "api.services.r2.put_local_file",
+        lambda path, key, **_: UploadResult(
+            storage_uri=f"r2://aidirector/{key}",
+            key=key,
+            bytes=path.stat().st_size,
+            verified=True,
+        ),
+    )
+    monkeypatch.setattr(
+        "api.services.render_output_persistence.emit_usage_event",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "api.services.billing.record_meter_for_tenant",
+        lambda *_args, **_kwargs: None,
+    )
+
+    first = render_worker._render_and_persist_summary(
+        job_id=job_id,
+        plan=plan,
+        source_uri="source.mp4",
+        output_dir=tmp_path,
+    )
+    replay = render_worker._render_and_persist_summary(
+        job_id=job_id,
+        plan=plan,
+        source_uri="source.mp4",
+        output_dir=tmp_path,
+    )
+
+    assert first is not None and first["status"] == "succeeded"
+    assert replay is not None and replay["status"] == "replayed"
+    assert len(render_calls) == 1
+    with render_db() as db:
+        assert db.execute(select(func.count(RenderJob.id))).scalar_one() == 1
+        assert db.execute(select(func.count(RenderOutput.id))).scalar_one() == 1
+        assert db.execute(select(func.count(ExportArtifact.id))).scalar_one() == 1
+        output = db.execute(select(RenderOutput)).scalar_one()
+        export = db.execute(select(ExportArtifact)).scalar_one()
+        assert output.output_metadata["kind"] == "long_form"
+        assert output.duration_s == 240
+        assert export.filename == "match_highlights.mp4"
+        assert export.platform == "long_form"
+        assert export.artifact_metadata["target_duration_s"] == 240

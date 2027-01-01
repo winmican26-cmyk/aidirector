@@ -18,6 +18,8 @@ Returns a summary dict (stored in rq Job.result for polling).
 from __future__ import annotations
 
 import logging
+import math
+import subprocess
 import tempfile
 import time
 import uuid
@@ -472,6 +474,15 @@ def _execute_render_job(payload: dict) -> dict:
             )
         )
 
+    summary_result = _render_and_persist_summary(
+        job_id=job_id,
+        plan=plan,
+        source_uri=source_uri,
+        output_dir=output_dir,
+    )
+    if summary_result is not None:
+        completed_results.append(summary_result)
+
     _complete_job(job_id, total_renders=len(build_result.manifests))
     return {
         "job_id": job_id_str,
@@ -538,6 +549,312 @@ def _update_render_progress(
         timing["render_persisted_count"] = persisted_count
         job.pipeline_timing = timing
         db.commit()
+
+
+def _render_and_persist_summary(
+    *,
+    job_id: uuid.UUID,
+    plan: DirectorPlanContract,
+    source_uri: str,
+    output_dir: Path,
+) -> dict | None:
+    summary_plan = getattr(plan, "summary_plan", None)
+    if summary_plan is None:
+        return None
+    segments = sorted(summary_plan.segments, key=lambda segment: segment.order)
+    if not segments:
+        raise RuntimeError("Persisted long-form summary plan has no segments")
+    anchor = next(
+        (
+            segment
+            for segment in segments
+            if segment.event_type != "context"
+        ),
+        None,
+    )
+    if anchor is None:
+        raise RuntimeError("Persisted long-form summary plan has no detected event segment")
+
+    candidate_id = uuid.UUID(anchor.candidate_id)
+    with SessionLocal() as db:
+        job = db.execute(select(Job).where(Job.id == job_id)).scalar_one()
+        render_job_id = uuid.uuid5(job.id, "long-form-summary-v1")
+        render_job = db.get(RenderJob, render_job_id)
+        if render_job is not None and render_job.status == RenderJobStatus.SUCCEEDED.value:
+            output = db.execute(
+                select(RenderOutput).where(RenderOutput.render_job_id == render_job.id)
+            ).scalars().first()
+            export = (
+                db.execute(
+                    select(ExportArtifact).where(
+                        ExportArtifact.render_output_id == output.id,
+                        ExportArtifact.export_status.in_(("uploaded", "published")),
+                    )
+                ).scalars().first()
+                if output is not None
+                else None
+            )
+            if output is not None and export is not None:
+                return {
+                    "render_job_id": str(render_job.id),
+                    "candidate_id": str(candidate_id),
+                    "status": "replayed",
+                    "elapsed_seconds": 0.0,
+                    "error": None,
+                    "kind": "long_form",
+                }
+            transition(db, render_job, RenderJobStatus.RETRYING.value, reason="summary_export_missing")
+            transition(
+                db,
+                render_job,
+                RenderJobStatus.RENDERING.value,
+                reason="summary_export_recovery_started",
+            )
+            render_job.error = None
+            render_job.finished_at = None
+            render_job.retry_count += 1
+        elif render_job is not None:
+            if render_job.status != RenderJobStatus.RENDERING.value:
+                if render_job.status == RenderJobStatus.FAILED.value:
+                    transition(
+                        db,
+                        render_job,
+                        RenderJobStatus.RETRYING.value,
+                        reason="summary_render_retry",
+                    )
+                transition(
+                    db,
+                    render_job,
+                    RenderJobStatus.RENDERING.value,
+                    reason="summary_render_started",
+                )
+            render_job.error = None
+            render_job.finished_at = None
+            render_job.retry_count += 1
+        else:
+            render_job = RenderJob(
+                id=render_job_id,
+                job_id=job.id,
+                tenant_id=job.tenant_id,
+                candidate_id=candidate_id,
+                pipeline="long_form",
+                platform="long_form",
+                status=RenderJobStatus.QUEUED.value,
+                settings={
+                    "kind": "long_form",
+                    "target_duration_s": summary_plan.target_duration_s,
+                    "planned_duration_s": summary_plan.planned_duration_s,
+                    "segments": [segment.model_dump(mode="json") for segment in segments],
+                },
+                idempotency_key=render_idempotency_key(
+                    candidate_id=candidate_id,
+                    variant_id="long_form",
+                    render_style="long_form",
+                    plan_version=plan.version,
+                ),
+            )
+            db.add(render_job)
+            db.flush()
+            transition(
+                db,
+                render_job,
+                RenderJobStatus.RENDERING.value,
+                reason="summary_render_started",
+            )
+        db.commit()
+        render_job_id_str = str(render_job.id)
+
+    started = time.monotonic()
+    output_path = output_dir / "match_highlights.mp4"
+    try:
+        actual_duration_s = _render_summary_video(
+            source_uri=source_uri,
+            segments=segments,
+            output_path=output_path,
+        )
+        expected_duration_s = summary_plan.planned_duration_s or sum(
+            segment.end_s - segment.start_s for segment in segments
+        )
+        duration_tolerance_s = max(2.0, expected_duration_s * 0.02)
+        if abs(actual_duration_s - expected_duration_s) > duration_tolerance_s:
+            raise RuntimeError(
+                f"summary duration {actual_duration_s:.1f}s differs from planned "
+                f"{expected_duration_s:.1f}s by more than {duration_tolerance_s:.1f}s"
+            )
+        elapsed = time.monotonic() - started
+        result = RenderExecutionResult(
+            render_job_id=render_job_id_str,
+            candidate_id=str(candidate_id),
+            status="succeeded",
+            output_path=str(output_path),
+            bytes=output_path.stat().st_size,
+            duration_s=actual_duration_s,
+            renderer="ffmpeg_basic",
+            command=["ffmpeg"],
+            elapsed_seconds=elapsed,
+        )
+        with SessionLocal() as db:
+            job = db.execute(select(Job).where(Job.id == job_id)).scalar_one()
+            render_job = db.get(RenderJob, uuid.UUID(render_job_id_str))
+            if render_job is None:
+                raise RuntimeError("Long-form RenderJob disappeared before persistence")
+            persist_render_export(
+                db,
+                job=job,
+                render_job=render_job,
+                candidate_id=candidate_id,
+                platform="long_form",
+                aspect_ratio="16:9",
+                duration_s=actual_duration_s,
+                content_bytes=result.bytes or output_path.stat().st_size,
+                local_path=output_path,
+                kind="long_form",
+                filename="match_highlights.mp4",
+                output_metadata={
+                    "kind": "long_form",
+                    "format": "mp4",
+                    "summary_minutes": round(summary_plan.target_duration_s / 60),
+                    "target_duration_s": summary_plan.target_duration_s,
+                    "planned_duration_s": summary_plan.planned_duration_s,
+                    "actual_duration_s": actual_duration_s,
+                },
+                artifact_metadata={
+                    "summary_minutes": round(summary_plan.target_duration_s / 60),
+                    "target_duration_s": summary_plan.target_duration_s,
+                    "planned_duration_s": summary_plan.planned_duration_s,
+                    "actual_duration_s": actual_duration_s,
+                },
+            )
+            db.commit()
+        return {
+            "render_job_id": render_job_id_str,
+            "candidate_id": str(candidate_id),
+            "status": "succeeded",
+            "elapsed_seconds": elapsed,
+            "duration_s": actual_duration_s,
+            "error": None,
+            "kind": "long_form",
+        }
+    except Exception as exc:
+        with SessionLocal() as db:
+            render_job = db.get(RenderJob, uuid.UUID(render_job_id_str))
+            if render_job is not None and render_job.status != RenderJobStatus.FAILED.value:
+                if render_job.status == RenderJobStatus.RENDERING.value:
+                    transition(
+                        db,
+                        render_job,
+                        RenderJobStatus.FAILED.value,
+                        reason=f"summary render failed: {exc}",
+                    )
+                render_job.status = RenderJobStatus.FAILED.value
+                render_job.error = f"long-form summary failed: {exc}"
+                render_job.finished_at = datetime.now(timezone.utc)
+                db.commit()
+        raise RuntimeError(f"Failed to render or persist long-form summary: {exc}") from exc
+
+
+def _render_summary_video(*, source_uri: str, segments: list, output_path: Path) -> float:
+    """Render the persisted summary segments sequentially into a playable MP4."""
+    source = str(source_uri)
+    audio_probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "csv=p=0",
+            source,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    has_audio = bool(audio_probe.stdout.strip())
+    filters = []
+    concat_inputs = []
+    for index, segment in enumerate(segments):
+        start = float(segment.start_s)
+        end = float(segment.end_s)
+        if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
+            raise ValueError(f"Invalid summary segment window: {start}..{end}")
+        filters.append(
+            f"[0:v]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS,"
+            f"scale=1280:720:force_original_aspect_ratio=decrease,"
+            f"pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v{index}]"
+        )
+        concat_inputs.append(f"[v{index}]")
+        if has_audio:
+            filters.append(
+                f"[0:a]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[a{index}]"
+            )
+            concat_inputs.append(f"[a{index}]")
+    if has_audio:
+        filters.append(
+            f"{''.join(concat_inputs)}concat=n={len(segments)}:v=1:a=1[outv][outa]"
+        )
+    else:
+        filters.append(
+            f"{''.join(concat_inputs)}concat=n={len(segments)}:v=1:a=0[outv]"
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        source,
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        "[outv]",
+    ]
+    if has_audio:
+        command.extend(["-map", "[outa]", "-c:a", "aac", "-b:a", "128k"])
+    command.extend(
+        [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+    )
+    subprocess.run(command, capture_output=True, text=True, check=True, timeout=3600)
+    if not output_path.is_file() or output_path.stat().st_size <= 0:
+        raise RuntimeError("FFmpeg produced an empty long-form summary")
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(output_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    duration_s = float(probe.stdout.strip())
+    if not math.isfinite(duration_s) or duration_s <= 0:
+        raise RuntimeError("FFprobe could not verify long-form summary duration")
+    return duration_s
+
+
 def _render_one_manifest(
     *,
     manifest: RenderManifest,

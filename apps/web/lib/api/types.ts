@@ -180,6 +180,7 @@ export interface EventCoverageStage {
   maximum_clips?: number;
   maximum_outputs?: number;
   target_duration_s?: number;
+  planned_duration_s?: number;
   detected_events: CoverageEvent[];
   included_events: CoverageEvent[];
   dropped_events: CoverageEvent[];
@@ -197,6 +198,7 @@ export interface DirectorPlan {
   summary_plan?: {
     version: string;
     target_duration_s: number;
+    planned_duration_s?: number;
     source_duration_s: number;
     output_limit: number;
     segments: CoverageEvent[];

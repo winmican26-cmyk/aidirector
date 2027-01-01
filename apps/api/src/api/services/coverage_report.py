@@ -40,6 +40,7 @@ def _stage_coverage(stage: Any) -> dict[str, Any]:
         "maximum_clips": _get(stage, "maximum_clips"),
         "maximum_outputs": _get(stage, "maximum_outputs"),
         "target_duration_s": _get(stage, "target_duration_s"),
+        "planned_duration_s": _get(stage, "planned_duration_s"),
     }
 
 

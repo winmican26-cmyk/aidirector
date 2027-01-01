@@ -531,9 +531,59 @@ def _build_summary_plan(
         )
     if not segments:
         raise RuntimeError("Cannot create a summary plan without valid detected segments")
+    detected_duration_s = sum(segment["end_s"] - segment["start_s"] for segment in segments)
+    planned_duration_s = min(max(target_duration_s, detected_duration_s), source_duration_s)
+    remaining_s = planned_duration_s - detected_duration_s
+    if remaining_s > 0:
+        occupied = sorted((segment["start_s"], segment["end_s"]) for segment in segments)
+        gaps = []
+        cursor = 0.0
+        for start_s, end_s in occupied:
+            if start_s > cursor:
+                gaps.append((cursor, start_s))
+            cursor = max(cursor, end_s)
+        if cursor < source_duration_s:
+            gaps.append((cursor, source_duration_s))
+        gaps.sort(
+            key=lambda gap: (
+                min(
+                    max(0.0, segment["start_s"] - gap[1], gap[0] - segment["end_s"])
+                    for segment in segments
+                ),
+                gap[0],
+            )
+        )
+        context_index = 0
+        for gap_start, gap_end in gaps:
+            if remaining_s <= 0:
+                break
+            length = min(remaining_s, gap_end - gap_start)
+            if length <= 0:
+                continue
+            center = (gap_start + gap_end) / 2
+            start_s = max(gap_start, center - length / 2)
+            end_s = min(gap_end, start_s + length)
+            start_s = max(gap_start, end_s - length)
+            segments.append(
+                {
+                    "candidate_id": f"context-{context_index}",
+                    "order": 0,
+                    "event_type": "context",
+                    "start_s": start_s,
+                    "end_s": end_s,
+                    "reason": "Added match context to meet the requested summary duration",
+                    "required": False,
+                }
+            )
+            context_index += 1
+            remaining_s -= end_s - start_s
+    segments.sort(key=lambda segment: (segment["start_s"], segment["end_s"]))
+    for order, segment in enumerate(segments):
+        segment["order"] = order
     return {
         "version": "1",
         "target_duration_s": target_duration_s,
+        "planned_duration_s": sum(segment["end_s"] - segment["start_s"] for segment in segments),
         "source_duration_s": source_duration_s,
         "output_limit": 2,
         "segments": segments,
@@ -650,6 +700,7 @@ def _detected_event_coverage(
             "reason": segment["reason"],
         }
         for segment in summary_plan["segments"]
+        if segment["event_type"] != "context"
     ]
     return {
         "short_form": {
@@ -660,6 +711,9 @@ def _detected_event_coverage(
         },
         "long_form": {
             "target_duration_s": summary_plan["target_duration_s"],
+            "planned_duration_s": summary_plan.get(
+                "planned_duration_s", summary_plan["target_duration_s"]
+            ),
             "maximum_outputs": summary_plan["output_limit"],
             "detected_events": detected,
             "included_events": long_form_segments,
