@@ -34,9 +34,11 @@ from workers.scene_analysis_worker import (
     _analysis_only_pipeline_config,
     _build_summary_plan,
     _event_detection_provenance,
+    _detected_event_coverage,
     _persist_analysis_result,
     _reuse_existing_candidate_ids,
     _require_publishable_detection,
+    _select_candidates_with_goal_guarantee,
     _summary_target_range,
 )
 from workers.render_worker import _prepare_source_payload
@@ -645,6 +647,118 @@ def test_retry_reuses_legacy_candidate_id_for_same_detected_window(db_session: S
     _reuse_existing_candidate_ids(db_session, str(job.id), retried_candidates)
 
     assert retried_candidates[0]["candidate_id"] == str(candidate.id)
+
+
+def test_short_form_selection_keeps_every_goal_even_above_clip_cap():
+    candidates = [
+        {
+            "candidate_id": f"goal-{index}",
+            "start_s": index * 30,
+            "end_s": index * 30 + 15,
+            "label": "goal",
+            "fi_score": 8,
+        }
+        for index in range(7)
+    ] + [
+        {
+            "candidate_id": "best-save",
+            "start_s": 240,
+            "end_s": 255,
+            "label": "save",
+            "fi_score": 10,
+        },
+        {
+            "candidate_id": "weak-dribble",
+            "start_s": 270,
+            "end_s": 285,
+            "label": "dribble",
+            "fi_score": 2,
+        },
+    ]
+
+    selected = _select_candidates_with_goal_guarantee(candidates, [], maximum=6)
+
+    assert {candidate["candidate_id"] for candidate in selected} == {
+        f"goal-{index}" for index in range(7)
+    }
+
+
+def test_short_form_selects_best_available_action_events_within_cap():
+    candidates = [
+        {"candidate_id": "low-dribble", "start_s": 0, "end_s": 10, "label": "dribble", "fi_score": 4},
+        {"candidate_id": "best-dribble", "start_s": 10, "end_s": 20, "label": "dribble", "fi_score": 9},
+        {"candidate_id": "best-tackle", "start_s": 20, "end_s": 30, "label": "tackle", "fi_score": 8},
+        {"candidate_id": "best-save", "start_s": 30, "end_s": 40, "label": "save", "fi_score": 10},
+    ]
+
+    selected = _select_candidates_with_goal_guarantee(candidates, [], maximum=3)
+
+    assert {candidate["candidate_id"] for candidate in selected} == {
+        "best-dribble",
+        "best-tackle",
+        "best-save",
+    }
+
+
+def test_coverage_reports_dropped_action_and_includes_all_goals_long_form():
+    candidates = [
+        {
+            "candidate_id": "goal-1",
+            "start_s": 10,
+            "end_s": 20,
+            "label": "goal",
+            "fi_score": 8,
+        },
+        {
+            "candidate_id": "save-1",
+            "start_s": 30,
+            "end_s": 40,
+            "label": "save",
+            "fi_score": 7,
+        },
+        {
+            "candidate_id": "goal-2",
+            "start_s": 50,
+            "end_s": 60,
+            "label": "goal",
+            "fi_score": 9,
+        },
+    ]
+    selected = _select_candidates_with_goal_guarantee(candidates, [], maximum=1)
+    summary_plan = _build_summary_plan(
+        candidates,
+        intent="analyze_summary_4",
+        source_duration_s=240,
+    )
+
+    coverage = _detected_event_coverage(
+        candidates,
+        selected,
+        summary_plan,
+        short_clip_limit=1,
+    )
+
+    assert {event["candidate_id"] for event in coverage["short_form"]["included_events"]} == {
+        "goal-1",
+        "goal-2",
+    }
+    assert coverage["short_form"]["dropped_events"] == [
+        {
+            "candidate_id": "save-1",
+            "event_type": "save",
+            "start_s": 30.0,
+            "end_s": 40.0,
+            "reason": (
+                "not included because the short-form cap was reserved for goals "
+                "or higher-ranked detected moments"
+            ),
+        }
+    ]
+    assert {event["candidate_id"] for event in coverage["long_form"]["included_events"]} == {
+        "goal-1",
+        "goal-2",
+        "save-1",
+    }
 
 
 def test_fallback_detection_provenance_is_read_from_event_generation_stage():

@@ -147,13 +147,17 @@ def run_analysis(payload: dict) -> dict:
             # Persist a DirectorPlan row so the render worker reads only this
             # saved analysis result and never needs to rerun detection.
             candidate_ids = {clip["candidate_id"] for clip in candidates}
-            selected = [
+            director_selected = [
                 clip
                 for clip in director_plan.get("selected_clips", [])
                 if clip.get("candidate_id") in candidate_ids
             ]
-            if not selected:
-                selected = candidates[:6]
+            selected = _select_candidates_with_goal_guarantee(
+                candidates,
+                director_selected,
+                maximum=6,
+            )
+            if not director_selected:
                 selection_source = "deterministic_fallback"
             try:
                 from api.services.llm_orchestrator import orchestrator_model_name
@@ -236,7 +240,12 @@ def run_analysis(payload: dict) -> dict:
                         for i, clip in enumerate(selected)
                     ],
                     "summary_plan": summary_plan,
-                    "event_coverage": _detected_event_coverage(candidates),
+                    "event_coverage": _detected_event_coverage(
+                        candidates,
+                        selected,
+                        summary_plan,
+                        short_clip_limit=6,
+                    ),
                     "cost_estimate_cents": len(selected) * 9,
                 },
             )
@@ -508,7 +517,7 @@ def _build_summary_plan(
         end_s = min(source_duration_s, float(candidate["end_s"]))
         if end_s <= start_s:
             continue
-        event_type = str(candidate.get("label") or candidate.get("kind") or "highlight").lower()
+        event_type = _coverage_event_type(candidate)
         segments.append(
             {
                 "candidate_id": str(candidate["candidate_id"]),
@@ -531,15 +540,131 @@ def _build_summary_plan(
     }
 
 
-def _detected_event_coverage(candidates: list[dict]) -> dict:
-    counts: dict[str, int] = {}
-    for candidate in candidates:
-        event_type = str(candidate.get("label") or candidate.get("kind") or "highlight").lower()
-        counts[event_type] = counts.get(event_type, 0) + 1
+def _coverage_event_type(candidate: dict) -> str:
+    label = str(candidate.get("label") or candidate.get("kind") or "other").lower()
+    for event_type in ("goal", "dribble", "tackle", "save"):
+        if event_type in label:
+            return event_type
+    return label.replace(" ", "_")
+
+
+def _candidate_quality(candidate: dict) -> float:
+    return float(
+        candidate.get("fi_score")
+        or candidate.get("confidence_score")
+        or candidate.get("quality_score")
+        or 0
+    )
+
+
+def _select_candidates_with_goal_guarantee(
+    candidates: list[dict],
+    director_selected: list[dict],
+    *,
+    maximum: int,
+) -> list[dict]:
+    by_id = {str(candidate["candidate_id"]): candidate for candidate in candidates}
+    selected_ids: list[str] = []
+
+    def include(candidate_id: str) -> None:
+        if candidate_id in by_id and candidate_id not in selected_ids:
+            selected_ids.append(candidate_id)
+
+    goals = [
+        candidate
+        for candidate in candidates
+        if _coverage_event_type(candidate) == "goal"
+    ]
+    for goal in goals:
+        include(str(goal["candidate_id"]))
+
+    ranked = sorted(candidates, key=_candidate_quality, reverse=True)
+    for event_type in ("dribble", "tackle", "save"):
+        best = next(
+            (candidate for candidate in ranked if _coverage_event_type(candidate) == event_type),
+            None,
+        )
+        if best is not None and len(selected_ids) < max(maximum, len(goals)):
+            include(str(best["candidate_id"]))
+
+    for planned in director_selected:
+        if len(selected_ids) >= max(maximum, len(goals)):
+            break
+        include(str(planned.get("candidate_id") or ""))
+    for candidate in ranked:
+        if len(selected_ids) >= max(maximum, len(goals)):
+            break
+        include(str(candidate["candidate_id"]))
+
+    return [
+        by_id[candidate_id]
+        for candidate_id in sorted(
+            selected_ids,
+            key=lambda cid: (
+                float(by_id[cid].get("start_s", by_id[cid].get("t_start", 0))),
+                cid,
+            ),
+        )
+    ]
+
+
+def _detected_event_coverage(
+    candidates: list[dict],
+    selected: list[dict],
+    summary_plan: dict,
+    *,
+    short_clip_limit: int,
+) -> dict:
+    detected = [
+        {
+            "candidate_id": str(candidate["candidate_id"]),
+            "event_type": _coverage_event_type(candidate),
+            "start_s": float(candidate["start_s"]),
+            "end_s": float(candidate["end_s"]),
+        }
+        for candidate in candidates
+    ]
+    included_ids = {str(candidate["candidate_id"]) for candidate in selected}
+    short_included = [
+        {**event, "reason": "included in persisted short-form render plan"}
+        for event in detected
+        if event["candidate_id"] in included_ids
+    ]
+    dropped = [
+        {
+            **event,
+            "reason": (
+                "not included because the short-form cap was reserved for goals "
+                "or higher-ranked detected moments"
+            ),
+        }
+        for event in detected
+        if event["candidate_id"] not in included_ids
+    ]
+    long_form_segments = [
+        {
+            "candidate_id": segment["candidate_id"],
+            "event_type": segment["event_type"],
+            "start_s": segment["start_s"],
+            "end_s": segment["end_s"],
+            "reason": segment["reason"],
+        }
+        for segment in summary_plan["segments"]
+    ]
     return {
-        "detected_by_type": counts,
-        "planned_by_type": dict(counts),
-        "dropped_by_type": {},
+        "short_form": {
+            "maximum_clips": short_clip_limit,
+            "detected_events": detected,
+            "included_events": short_included,
+            "dropped_events": dropped,
+        },
+        "long_form": {
+            "target_duration_s": summary_plan["target_duration_s"],
+            "maximum_outputs": summary_plan["output_limit"],
+            "detected_events": detected,
+            "included_events": long_form_segments,
+            "dropped_events": [],
+        },
     }
 
 

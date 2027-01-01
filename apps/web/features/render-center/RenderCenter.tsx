@@ -8,7 +8,13 @@ import { StatusDot } from "@/design-system/StatusDot";
 import { useJobView } from "@/hooks/useJobView";
 import { useApi } from "@/lib/api/runtime";
 import { formatBytes, formatRelativeTime, formatSeconds, shortenId } from "@/lib/format";
-import type { ExportArtifact, RenderJob, RenderOutput, RenderJobStatus } from "@/lib/api/types";
+import type {
+  EventCoverageStage,
+  ExportArtifact,
+  RenderJob,
+  RenderOutput,
+  RenderJobStatus,
+} from "@/lib/api/types";
 import { downloadExport } from "@/services/export-download";
 import { toast } from "@/stores/toast-store";
 
@@ -41,6 +47,7 @@ export function RenderCenter({ jobId }: Props) {
     arr.push(rj);
     byPlatform.set(rj.platform, arr);
   }
+  const eventCoverage = view.director_plan?.event_coverage;
 
   return (
     <div className="space-y-6">
@@ -50,6 +57,24 @@ export function RenderCenter({ jobId }: Props) {
           Every variant the Director Plan produced, grouped by platform.
         </p>
       </header>
+
+      {eventCoverage && (
+        <Surface variant="card">
+          <h3 className="text-sm font-semibold">Detected event coverage</h3>
+          <div className="mt-3 grid gap-4 md:grid-cols-2">
+            {(["short_form", "long_form"] as const).map((stageName) => {
+              const stage = eventCoverage[stageName];
+              return stage ? (
+                <CoverageStage
+                  key={stageName}
+                  label={stageName === "short_form" ? "Short clips" : "Match summary"}
+                  stage={stage}
+                />
+              ) : null;
+            })}
+          </div>
+        </Surface>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <SummaryCard label="Render jobs" value={view.render_jobs.length} icon={<Film className="h-3 w-3" />} />
@@ -110,6 +135,41 @@ export function RenderCenter({ jobId }: Props) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function CoverageStage({ label, stage }: { label: string; stage: EventCoverageStage }) {
+  const counts = (events: EventCoverageStage["detected_events"]) =>
+    events.reduce<Record<string, number>>((acc, event) => {
+      acc[event.event_type] = (acc[event.event_type] ?? 0) + 1;
+      return acc;
+    }, {});
+  const detected = counts(stage.detected_events);
+  const included = counts(stage.included_events);
+  const dropped = counts(stage.dropped_events);
+  const eventTypes = [...new Set([...Object.keys(detected), ...Object.keys(included), ...Object.keys(dropped)])];
+
+  return (
+    <div>
+      <p className="text-xs font-medium text-[color:var(--color-text-secondary)]">
+        {label}: {stage.detected_events.length} detected, {stage.included_events.length} included,{" "}
+        {stage.dropped_events.length} dropped
+        {stage.maximum_clips ? ` · cap ${stage.maximum_clips}` : ""}
+        {stage.target_duration_s ? ` · target ${Math.round(stage.target_duration_s / 60)} min` : ""}
+      </p>
+      {eventTypes.length > 0 && (
+        <p className="mt-1 text-[11px] text-[color:var(--color-text-tertiary)]">
+          {eventTypes
+            .map((type) => `${type}: ${detected[type] ?? 0} detected / ${included[type] ?? 0} included / ${dropped[type] ?? 0} dropped`)
+            .join(" · ")}
+        </p>
+      )}
+      {stage.dropped_events.map((event) => (
+        <p key={`${event.candidate_id}-${event.event_type}`} className="mt-1 text-[11px] text-amber-300">
+          Dropped {event.event_type} at {formatSeconds(event.start_s)}: {event.reason ?? "not selected"}
+        </p>
+      ))}
     </div>
   );
 }

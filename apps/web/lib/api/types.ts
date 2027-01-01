@@ -168,6 +168,23 @@ export interface SelectedCandidate {
   variants: Variant[];
 }
 
+export interface CoverageEvent {
+  candidate_id: string;
+  event_type: string;
+  start_s: number;
+  end_s: number;
+  reason?: string;
+}
+
+export interface EventCoverageStage {
+  maximum_clips?: number;
+  maximum_outputs?: number;
+  target_duration_s?: number;
+  detected_events: CoverageEvent[];
+  included_events: CoverageEvent[];
+  dropped_events: CoverageEvent[];
+}
+
 export interface DirectorPlan {
   version: string;
   upload_id: string;
@@ -177,6 +194,17 @@ export interface DirectorPlan {
   platform_targets: PlatformTarget[];
   selected_candidates: SelectedCandidate[];
   cost_estimate_cents: number;
+  summary_plan?: {
+    version: string;
+    target_duration_s: number;
+    source_duration_s: number;
+    output_limit: number;
+    segments: CoverageEvent[];
+  } | null;
+  event_coverage?: {
+    short_form?: EventCoverageStage;
+    long_form?: EventCoverageStage;
+  };
 }
 
 // --- Render path (executable intent) --------------------------------------
