@@ -57,11 +57,12 @@ def run_analysis(payload: dict) -> dict:
         sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.env)
 
     job_id: str = payload["job_id"]
+    job_uuid = _uuid.UUID(job_id)
     current_stage = "analysis"
     log.info("scene_analysis: job=%s starting", job_id)
 
     with SessionLocal() as db:
-        job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+        job = db.execute(select(Job).where(Job.id == job_uuid)).scalar_one_or_none()
         if job is None:
             log.error("scene_analysis: job %s not found", job_id)
             raise ValueError(f"job {job_id} not found")
@@ -119,7 +120,7 @@ def run_analysis(payload: dict) -> dict:
         )
         current_stage = "plan"
         with SessionLocal() as db:
-            job = db.execute(select(Job).where(Job.id == job_id)).scalar_one()
+            job = db.execute(select(Job).where(Job.id == job_uuid)).scalar_one()
             set_pipeline_stage(
                 job,
                 "analysis",
@@ -155,7 +156,7 @@ def run_analysis(payload: dict) -> dict:
 
         # Persist analysis rows and the full plan before queueing any renders.
         with SessionLocal() as db:
-            job = db.execute(select(Job).where(Job.id == job_id)).scalar_one()
+            job = db.execute(select(Job).where(Job.id == job_uuid)).scalar_one()
 
             # 1. Persist scenes + clip candidates
             _persist_analysis_result(db, job=job, candidates=candidates, log=log)
@@ -338,7 +339,7 @@ def run_analysis(payload: dict) -> dict:
     except Exception as exc:
         log.exception("scene_analysis: job=%s failed", job_id)
         with SessionLocal() as db:
-            job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+            job = db.execute(select(Job).where(Job.id == job_uuid)).scalar_one_or_none()
             if job:
                 set_pipeline_stage(job, current_stage, "failed", error=str(exc))
                 db.commit()
