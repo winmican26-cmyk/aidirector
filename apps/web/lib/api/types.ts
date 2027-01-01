@@ -92,6 +92,20 @@ export interface Upload {
   created_at: string;
 }
 
+export interface PersistedPipelineStage {
+  status: string;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  updated_at: string;
+  details?: Record<string, unknown>;
+}
+
+export interface PipelineTiming {
+  stages?: Record<string, PersistedPipelineStage>;
+  [key: string]: unknown;
+}
+
 export interface Job {
   id: string;
   tenant_id: string;
@@ -103,6 +117,7 @@ export interface Job {
   cost_budget_cents: number;
   cost_actual_cents: number;
   created_at: string;
+  pipeline_timing: PipelineTiming | null;
 }
 
 export interface Scene {

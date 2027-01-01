@@ -42,6 +42,7 @@ from api.models import (
 )
 from api.schemas.director_plan import DIRECTOR_PLAN_VERSION
 from api.services.queue import queue_for
+from api.services.pipeline_stages import set_pipeline_stage
 from api.services.state_transitions import transition
 from api.services.usage_events import emit_usage_event
 from workers.job_callbacks import mark_job_failed, mark_job_retrying
@@ -56,6 +57,7 @@ def run_analysis(payload: dict) -> dict:
         sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.env)
 
     job_id: str = payload["job_id"]
+    current_stage = "analysis"
     log.info("scene_analysis: job=%s starting", job_id)
 
     with SessionLocal() as db:
@@ -76,6 +78,9 @@ def run_analysis(payload: dict) -> dict:
         transition(db, job, JobStatus.RUNNING.value, reason="scene_analysis_attempt_started")
         job.error = None
         job.finished_at = None
+        set_pipeline_stage(job, "analysis", "running")
+        set_pipeline_stage(job, "plan", "queued")
+        set_pipeline_stage(job, "render", "queued")
         db.commit()
         source_key = upload.r2_key
         tenant_id = str(job.tenant_id)
@@ -112,6 +117,17 @@ def run_analysis(payload: dict) -> dict:
             content_type=upload.sport,
             intent=job.intent,
         )
+        current_stage = "plan"
+        with SessionLocal() as db:
+            job = db.execute(select(Job).where(Job.id == job_id)).scalar_one()
+            set_pipeline_stage(
+                job,
+                "analysis",
+                "succeeded",
+                details={"detected_candidates": len(candidates)},
+            )
+            set_pipeline_stage(job, "plan", "running")
+            db.commit()
         with SessionLocal() as db:
             _reuse_existing_candidate_ids(db, job_id, candidates)
         for candidate in candidates:
@@ -260,6 +276,17 @@ def run_analysis(payload: dict) -> dict:
                 existing_plan.prompt_version = plan_entry.prompt_version
                 existing_plan.plan_json = plan_entry.plan_json
             db.flush()
+            set_pipeline_stage(
+                job,
+                "plan",
+                "succeeded",
+                details={
+                    "selected_short_clips": len(selected),
+                    "summary_target_duration_s": summary_plan["target_duration_s"],
+                    "summary_planned_duration_s": summary_plan["planned_duration_s"],
+                },
+            )
+            set_pipeline_stage(job, "render", "queued")
             emit_usage_event(
                 db,
                 tenant_id=job.tenant_id,
@@ -278,6 +305,7 @@ def run_analysis(payload: dict) -> dict:
             db.commit()
 
             # One stable RQ task renders every selected candidate/platform variant.
+            current_stage = "render"
             render_queue = queue_for("render-cpu")
             render_rq_id = f"render-batch-{job_id}-{job.retry_count}"
             existing_batch = render_queue.fetch_job(render_rq_id)
@@ -312,8 +340,9 @@ def run_analysis(payload: dict) -> dict:
         with SessionLocal() as db:
             job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
             if job:
-                db.rollback()
-                mark_job_retrying(job_id, str(exc))
+                set_pipeline_stage(job, current_stage, "failed", error=str(exc))
+                db.commit()
+        mark_job_retrying(job_id, str(exc))
         raise
     finally:
         import shutil

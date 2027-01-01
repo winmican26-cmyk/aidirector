@@ -432,6 +432,7 @@ def _job_view(j: Job) -> JobRowView:
         cost_budget_cents=j.cost_budget_cents,
         cost_actual_cents=j.cost_actual_cents,
         created_at=j.created_at.isoformat(),
+        pipeline_timing=j.pipeline_timing,
     )
 
 

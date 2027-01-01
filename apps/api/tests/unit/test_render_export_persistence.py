@@ -427,6 +427,18 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
             artifact_metadata={"summary_minutes": 20},
         )
         db_session.commit()
+    job.pipeline_timing = {
+        "stages": {
+            "long_form_render": {
+                "status": "succeeded",
+                "error": None,
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "finished_at": "2026-01-01T00:01:00+00:00",
+                "updated_at": "2026-01-01T00:01:00+00:00",
+            }
+        }
+    }
+    db_session.commit()
 
     tenant = db_session.get(Tenant, job.tenant_id)
     assert tenant is not None
@@ -451,6 +463,7 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
     assert view.render_outputs[0].download_url == "https://media.example/attachment.mp4"
     assert view.exports[0].preview_url == "https://media.example/None.mp4"
     assert view.exports[0].download_url == "https://media.example/attachment.mp4"
+    assert view.job.pipeline_timing["stages"]["long_form_render"]["status"] == "succeeded"
 
     with (
         patch("api.services.r2.head_object", return_value={"ContentLength": mp4.stat().st_size}),

@@ -95,6 +95,7 @@ class JobRowOut(BaseModel):
     cost_budget_cents: int
     cost_actual_cents: int
     created_at: str
+    pipeline_timing: dict[str, Any] | None = None
 
 
 @router.post("", response_model=JobRowOut, status_code=status.HTTP_201_CREATED)
@@ -878,4 +879,5 @@ def _serialize(job: Job) -> JobRowOut:
         cost_budget_cents=job.cost_budget_cents,
         cost_actual_cents=job.cost_actual_cents,
         created_at=job.created_at.isoformat(),
+        pipeline_timing=job.pipeline_timing,
     )

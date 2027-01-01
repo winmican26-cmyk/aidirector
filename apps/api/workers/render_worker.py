@@ -47,6 +47,7 @@ from api.schemas.provenance_manifest import RenderAssertion
 from api.schemas.render_manifest import RenderManifest
 from api.services.idempotency import claim_render, render_idempotency_key
 from api.services.intel.render_plan_adapter import render_clip, RenderExecutionResult
+from api.services.pipeline_stages import set_pipeline_stage
 from api.services.provenance import ProvSigner, assertion_from_manifest
 from api.services.render_manifest_builder import build_manifests, ManifestBuildResult
 from api.services.render_output_persistence import (
@@ -66,6 +67,11 @@ def execute_render_job(payload: dict) -> dict:
         with tempfile.TemporaryDirectory(prefix="aidirector_source_") as source_dir:
             return _execute_render_job(_prepare_source_payload(payload, Path(source_dir)))
     except Exception as exc:
+        with SessionLocal() as db:
+            job = db.execute(select(Job).where(Job.id == payload["job_id"])).scalar_one_or_none()
+            if job is not None:
+                set_pipeline_stage(job, "render", "failed", error=str(exc))
+                db.commit()
         mark_job_retrying(str(payload["job_id"]), str(exc))
         raise
 
@@ -177,6 +183,7 @@ def _execute_render_job(payload: dict) -> dict:
         transition(db, job, JobStatus.RUNNING.value, reason="render_batch_started")
         job.error = None
         job.finished_at = None
+        set_pipeline_stage(job, "render", "running")
         db.commit()
 
         plan_row = db.execute(
@@ -188,6 +195,7 @@ def _execute_render_job(payload: dict) -> dict:
             raise ValueError(f"No DirectorPlan found for job {job_id}")
 
         plan = DirectorPlanContract.model_validate(plan_row.plan_json)
+        set_pipeline_stage(job, "plan", "succeeded")
 
         upload = db.execute(select(Upload).where(Upload.id == job.upload_id)).scalars().first()
         tenant_slug = str(job.tenant_id)[:8]
@@ -249,6 +257,23 @@ def _execute_render_job(payload: dict) -> dict:
 
         # Check idempotency for each manifest (sequential — fast DB lookups)
         idem_keys: list[str | None] = []
+        for manifest in build_result.manifests:
+            caption_status = str(
+                manifest.execution_metadata.get("caption_status", "not_attempted")
+            )
+            caption_engine = str(manifest.execution_metadata.get("caption_engine", "none"))
+            set_pipeline_stage(
+                job,
+                f"captions:{manifest.candidate_id}",
+                "succeeded" if caption_status == "generated" else "degraded",
+                error=(
+                    None
+                    if caption_status == "generated"
+                    else "Captions unavailable; render will continue without caption burn-in."
+                ),
+                details={"status": caption_status, "engine": caption_engine},
+            )
+
         for manifest in build_result.manifests:
             ik = render_idempotency_key(
                 candidate_id=manifest.candidate_id,
@@ -320,10 +345,6 @@ def _execute_render_job(payload: dict) -> dict:
         total_count=len(build_result.manifests),
         persisted_count=persisted_count,
     )
-    if not pending_manifests:
-        _complete_job(job_id, total_renders=len(build_result.manifests))
-        return {"job_id": job_id_str, "renders": base_results, "parallel": False}
-
     # ------------------------------------------------------------------
     # 2. Render and persist one clip at a time. Each completed clip is
     # committed before the next FFmpeg process starts, so retries can
@@ -342,6 +363,10 @@ def _execute_render_job(payload: dict) -> dict:
                 manifest=manifest,
                 idempotency_key=ik,
             )
+            chunk_stage = f"render_chunk:{manifest.candidate_id}:{manifest.platform}"
+            upload_stage = f"upload_chunk:{manifest.candidate_id}:{manifest.platform}"
+            set_pipeline_stage(job, chunk_stage, "running")
+            set_pipeline_stage(job, upload_stage, "queued")
             db.commit()
 
         task = _render_one_manifest(
@@ -399,6 +424,21 @@ def _execute_render_job(payload: dict) -> dict:
                     )
                 except Exception as persist_exc:
                     db.rollback()
+                    failed_job = db.execute(
+                        select(Job).where(Job.id == job_id)
+                    ).scalar_one()
+                    set_pipeline_stage(
+                        failed_job,
+                        chunk_stage,
+                        "failed",
+                        error=f"Export persistence failed: {persist_exc}",
+                    )
+                    set_pipeline_stage(
+                        failed_job,
+                        upload_stage,
+                        "failed",
+                        error=str(persist_exc),
+                    )
                     failed_row = db.execute(
                         select(RenderJob).where(RenderJob.id == render_job_row.id)
                     ).scalar_one()
@@ -438,6 +478,18 @@ def _execute_render_job(payload: dict) -> dict:
                     manifest=manifest,
                     result=result,
                 )
+                set_pipeline_stage(
+                    job,
+                    chunk_stage,
+                    "failed",
+                    error=result.error or "Render failed without an error message.",
+                )
+                set_pipeline_stage(
+                    job,
+                    upload_stage,
+                    "skipped",
+                    error="Export upload was skipped because clip rendering failed.",
+                )
                 log.info(
                     "render_worker: candidate=%s status=failed error=%s",
                     manifest.candidate_id,
@@ -445,6 +497,12 @@ def _execute_render_job(payload: dict) -> dict:
                 )
 
             db.commit()
+        if result.status == "succeeded" and result.output_path:
+            with SessionLocal() as db:
+                stage_job = db.execute(select(Job).where(Job.id == job_id)).scalar_one()
+                set_pipeline_stage(stage_job, chunk_stage, "succeeded")
+                set_pipeline_stage(stage_job, upload_stage, "succeeded")
+                db.commit()
         completed_results.append(task)
         _update_render_progress(
             job_id,
@@ -481,6 +539,18 @@ def _execute_render_job(payload: dict) -> dict:
     )
     if summary_result is not None:
         completed_results.append(summary_result)
+    with SessionLocal() as db:
+        job = db.execute(select(Job).where(Job.id == job_id)).scalar_one()
+        set_pipeline_stage(
+            job,
+            "render",
+            "succeeded",
+            details={
+                "short_form_exports": len(build_result.manifests),
+                "long_form_summary": summary_result is not None,
+            },
+        )
+        db.commit()
 
     _complete_job(job_id, total_renders=len(build_result.manifests))
     return {
@@ -594,6 +664,9 @@ def _render_and_persist_summary(
                 else None
             )
             if output is not None and export is not None:
+                set_pipeline_stage(job, "long_form_render", "succeeded")
+                set_pipeline_stage(job, "long_form_upload", "succeeded")
+                db.commit()
                 return {
                     "render_job_id": str(render_job.id),
                     "candidate_id": str(candidate_id),
@@ -660,6 +733,8 @@ def _render_and_persist_summary(
                 RenderJobStatus.RENDERING.value,
                 reason="summary_render_started",
             )
+        set_pipeline_stage(job, "long_form_render", "running")
+        set_pipeline_stage(job, "long_form_upload", "queued")
         db.commit()
         render_job_id_str = str(render_job.id)
 
@@ -724,6 +799,8 @@ def _render_and_persist_summary(
                     "actual_duration_s": actual_duration_s,
                 },
             )
+            set_pipeline_stage(job, "long_form_render", "succeeded")
+            set_pipeline_stage(job, "long_form_upload", "succeeded")
             db.commit()
         return {
             "render_job_id": render_job_id_str,
@@ -737,6 +814,10 @@ def _render_and_persist_summary(
     except Exception as exc:
         with SessionLocal() as db:
             render_job = db.get(RenderJob, uuid.UUID(render_job_id_str))
+            job = db.get(Job, job_id)
+            if job is not None:
+                set_pipeline_stage(job, "long_form_render", "failed", error=str(exc))
+                set_pipeline_stage(job, "long_form_upload", "failed", error=str(exc))
             if render_job is not None and render_job.status != RenderJobStatus.FAILED.value:
                 if render_job.status == RenderJobStatus.RENDERING.value:
                     transition(
@@ -748,7 +829,7 @@ def _render_and_persist_summary(
                 render_job.status = RenderJobStatus.FAILED.value
                 render_job.error = f"long-form summary failed: {exc}"
                 render_job.finished_at = datetime.now(timezone.utc)
-                db.commit()
+            db.commit()
         raise RuntimeError(f"Failed to render or persist long-form summary: {exc}") from exc
 
 

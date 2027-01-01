@@ -59,6 +59,7 @@ class JobRowView(BaseModel):
     cost_budget_cents: int
     cost_actual_cents: int
     created_at: str
+    pipeline_timing: dict[str, Any] | None = None
 
 
 class SceneView(BaseModel):

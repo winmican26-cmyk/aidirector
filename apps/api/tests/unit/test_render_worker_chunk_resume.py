@@ -216,6 +216,11 @@ def test_render_worker_persists_each_clip_before_next_and_resumes_missing_clips(
         assert job is not None
         assert job.pipeline_timing["render_persisted_count"] == 1
         assert job.pipeline_timing["render_total_count"] == 2
+        failed_chunk = job.pipeline_timing["stages"][
+            f"render_chunk:{candidate_ids[1]}:youtube_shorts"
+        ]
+        assert failed_chunk["status"] == "failed"
+        assert failed_chunk["error"] == "temporary render failure"
 
     result = render_worker._execute_render_job(payload)
 
@@ -234,6 +239,11 @@ def test_render_worker_persists_each_clip_before_next_and_resumes_missing_clips(
         job = db.get(Job, job_id)
         assert job is not None
         assert job.pipeline_timing["render_persisted_count"] == 2
+        resumed_chunk = job.pipeline_timing["stages"][
+            f"render_chunk:{candidate_ids[1]}:youtube_shorts"
+        ]
+        assert resumed_chunk["status"] == "succeeded"
+        assert resumed_chunk["error"] is None
 
 
 def test_summary_video_command_concatenates_persisted_segments_with_audio(tmp_path: Path):
