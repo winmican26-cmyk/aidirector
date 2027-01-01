@@ -12,14 +12,14 @@ interface ClipCountSelectorProps {
 
 /**
  * Stepper for selecting clip count.
- * Range 6–24, default 12.
+ * Range 1-6 (max 6 shorts).
  * Ask: "How many clips would you like?"
  */
 export function ClipCountSelector({
   value,
   onChange,
-  min = 6,
-  max = 24,
+  min = 1,
+  max = 6,
 }: ClipCountSelectorProps) {
   const decrement = () => {
     if (value > min) onChange(value - 1);
