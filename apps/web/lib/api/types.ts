@@ -92,6 +92,20 @@ export interface Upload {
   created_at: string;
 }
 
+export interface PersistedPipelineStage {
+  status: string;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  updated_at: string;
+  details?: Record<string, unknown>;
+}
+
+export interface PipelineTiming {
+  stages?: Record<string, PersistedPipelineStage>;
+  [key: string]: unknown;
+}
+
 export interface Job {
   id: string;
   tenant_id: string;
@@ -103,6 +117,7 @@ export interface Job {
   cost_budget_cents: number;
   cost_actual_cents: number;
   created_at: string;
+  pipeline_timing: PipelineTiming | null;
 }
 
 export interface Scene {
@@ -168,6 +183,24 @@ export interface SelectedCandidate {
   variants: Variant[];
 }
 
+export interface CoverageEvent {
+  candidate_id: string;
+  event_type: string;
+  start_s: number;
+  end_s: number;
+  reason?: string;
+}
+
+export interface EventCoverageStage {
+  maximum_clips?: number;
+  maximum_outputs?: number;
+  target_duration_s?: number;
+  planned_duration_s?: number;
+  detected_events: CoverageEvent[];
+  included_events: CoverageEvent[];
+  dropped_events: CoverageEvent[];
+}
+
 export interface DirectorPlan {
   version: string;
   upload_id: string;
@@ -177,6 +210,18 @@ export interface DirectorPlan {
   platform_targets: PlatformTarget[];
   selected_candidates: SelectedCandidate[];
   cost_estimate_cents: number;
+  summary_plan?: {
+    version: string;
+    target_duration_s: number;
+    planned_duration_s?: number;
+    source_duration_s: number;
+    output_limit: number;
+    segments: CoverageEvent[];
+  } | null;
+  event_coverage?: {
+    short_form?: EventCoverageStage;
+    long_form?: EventCoverageStage;
+  };
 }
 
 // --- Render path (executable intent) --------------------------------------

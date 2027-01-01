@@ -17,6 +17,7 @@ so a partial plan can still ship the renderable variants.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,8 @@ from api.services.intel.renderer_registry import (
 )
 from api.services.platform_optimizer import filename_for, get_preset
 
+log = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class ManifestBuildResult:
@@ -58,6 +61,7 @@ def build_manifests(
     source_path: Path | None = None,
     source_duration_s: float | None = None,
     srt_output_dir: Path | None = None,
+    skip_caption_candidate_ids: set[str] | None = None,
 ) -> ManifestBuildResult:
     """Convert all variants in a DirectorPlan into RenderManifest objects.
 
@@ -66,14 +70,14 @@ def build_manifests(
     fail the whole batch.
 
     Optional enrichment: when `source_path` and `srt_output_dir` are both
-    provided, each manifest is enriched with a viral title (via viral_title)
-    and a per-clip SRT (via transcribe). Callers that omit these params get
-    `title=None, subtitle_uri=None` — backward compatible.
+    provided, each candidate is transcribed once and its title/SRT are reused
+    across variants. Callers that omit these params get no caption overlay.
     `source_duration_s` is required for viral title position logic when
     source_path is supplied; pass Upload.duration_s.
     """
     manifests: list[RenderManifest] = []
     unrenderable: list[tuple[str, str, CompatibilityResult]] = []
+    overlay_cache: dict[str, tuple[str | None, str | None, dict[str, str]]] = {}
 
     for candidate in plan.selected_candidates:
         for variant in candidate.variants:
@@ -87,6 +91,8 @@ def build_manifests(
                 source_path=source_path,
                 source_duration_s=source_duration_s,
                 srt_output_dir=srt_output_dir,
+                overlay_cache=overlay_cache,
+                skip_caption_candidate_ids=skip_caption_candidate_ids or set(),
             )
             result = validate_manifest(manifest)
             if not result.compatible:
@@ -111,6 +117,8 @@ def _build_one(
     source_path: Path | None = None,
     source_duration_s: float | None = None,
     srt_output_dir: Path | None = None,
+    overlay_cache: dict[str, tuple[str | None, str | None, dict[str, str]]] | None = None,
+    skip_caption_candidate_ids: set[str] | None = None,
 ) -> RenderManifest:
     preset = get_preset(variant.platform)
     width, height = preset["resolution"]
@@ -145,16 +153,28 @@ def _build_one(
 
     title: str | None = None
     subtitle_uri: str | None = None
-    if source_path is not None and srt_output_dir is not None:
-        title, subtitle_uri = _enrich_overlays(
-            source_path=source_path,
-            clip_start=clip_start,
-            clip_end=clip_end,
-            source_duration_s=source_duration_s or duration,
-            candidate_id=candidate.candidate_id,
-            variant_id=variant.variant_id,
-            srt_output_dir=srt_output_dir,
-        )
+    caption_status = {"status": "not_attempted", "engine": "none"}
+    if candidate.candidate_id in (skip_caption_candidate_ids or set()):
+        caption_status = {"status": "persisted", "engine": "cached"}
+    elif source_path is not None and srt_output_dir is not None:
+        if overlay_cache is not None and candidate.candidate_id in overlay_cache:
+            title, subtitle_uri, caption_status = overlay_cache[candidate.candidate_id]
+        else:
+            title, subtitle_uri, caption_status = _enrich_overlays(
+                source_path=source_path,
+                clip_start=clip_start,
+                clip_end=clip_end,
+                source_duration_s=source_duration_s or duration,
+                candidate_id=candidate.candidate_id,
+                variant_id=variant.variant_id,
+                srt_output_dir=srt_output_dir,
+            )
+            if overlay_cache is not None:
+                overlay_cache[candidate.candidate_id] = (
+                    title,
+                    subtitle_uri,
+                    caption_status,
+                )
 
     return RenderManifest(
         render_job_id=str(uuid.uuid4()),
@@ -193,6 +213,8 @@ def _build_one(
             "pacing": candidate.pacing,
             "hook_options": list(candidate.hook_options),
             "caption_safe_zone": variant.caption_safe_zone,
+            "caption_status": caption_status["status"],
+            "caption_engine": caption_status["engine"],
             "platform": variant.platform,
             "platform_preset": dict(preset),
         },
@@ -208,8 +230,8 @@ def _enrich_overlays(
     candidate_id: str,
     variant_id: str,
     srt_output_dir: Path,
-) -> tuple[str | None, str | None]:
-    """Transcribe a clip slice and derive a viral title. Returns (title, subtitle_uri).
+) -> tuple[str | None, str | None, dict[str, str]]:
+    """Transcribe a clip slice and derive a viral title plus caption status.
 
     Both are best-effort: any failure returns (None, None) so the caller still
     gets a valid manifest — without overlays rather than crashing.
@@ -219,9 +241,17 @@ def _enrich_overlays(
 
     srt_path = srt_output_dir / f"{candidate_id}_{variant_id}.srt"
     try:
-        transcribe_to_srt(source_path, clip_start, clip_end, srt_path)
-    except Exception:
-        return None, None
+        result = transcribe_to_srt(source_path, clip_start, clip_end, srt_path)
+    except Exception as exc:
+        log.warning("render_manifest: captions unavailable (%s)", type(exc).__name__)
+        return None, None, {"status": "failed", "engine": "none"}
+
+    caption_status = {
+        "status": "generated" if result.engine != "fallback" else "unavailable",
+        "engine": result.engine,
+    }
+    if result.engine == "fallback" or result.segments <= 0:
+        return None, None, caption_status
 
     transcript = read_srt_text(srt_path)
     title = build_title(
@@ -233,7 +263,7 @@ def _enrich_overlays(
             source_duration_s=source_duration_s,
         )
     )
-    return title, str(srt_path.resolve())
+    return title, str(srt_path.resolve()), caption_status
 
 
 def _bitrate_preset_for_platform(platform: PlatformTarget) -> BitratePreset:

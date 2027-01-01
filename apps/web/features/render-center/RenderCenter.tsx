@@ -8,7 +8,13 @@ import { StatusDot } from "@/design-system/StatusDot";
 import { useJobView } from "@/hooks/useJobView";
 import { useApi } from "@/lib/api/runtime";
 import { formatBytes, formatRelativeTime, formatSeconds, shortenId } from "@/lib/format";
-import type { ExportArtifact, RenderJob, RenderOutput, RenderJobStatus } from "@/lib/api/types";
+import type {
+  EventCoverageStage,
+  ExportArtifact,
+  RenderJob,
+  RenderOutput,
+  RenderJobStatus,
+} from "@/lib/api/types";
 import { downloadExport } from "@/services/export-download";
 import { toast } from "@/stores/toast-store";
 
@@ -41,6 +47,7 @@ export function RenderCenter({ jobId }: Props) {
     arr.push(rj);
     byPlatform.set(rj.platform, arr);
   }
+  const eventCoverage = view.director_plan?.event_coverage;
 
   return (
     <div className="space-y-6">
@@ -50,6 +57,24 @@ export function RenderCenter({ jobId }: Props) {
           Every variant the Director Plan produced, grouped by platform.
         </p>
       </header>
+
+      {eventCoverage && (
+        <Surface variant="card">
+          <h3 className="text-sm font-semibold">Detected event coverage</h3>
+          <div className="mt-3 grid gap-4 md:grid-cols-2">
+            {(["short_form", "long_form"] as const).map((stageName) => {
+              const stage = eventCoverage[stageName];
+              return stage ? (
+                <CoverageStage
+                  key={stageName}
+                  label={stageName === "short_form" ? "Short clips" : "Match summary"}
+                  stage={stage}
+                />
+              ) : null;
+            })}
+          </div>
+        </Surface>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <SummaryCard label="Render jobs" value={view.render_jobs.length} icon={<Film className="h-3 w-3" />} />
@@ -114,6 +139,44 @@ export function RenderCenter({ jobId }: Props) {
   );
 }
 
+function CoverageStage({ label, stage }: { label: string; stage: EventCoverageStage }) {
+  const counts = (events: EventCoverageStage["detected_events"]) =>
+    events.reduce<Record<string, number>>((acc, event) => {
+      acc[event.event_type] = (acc[event.event_type] ?? 0) + 1;
+      return acc;
+    }, {});
+  const detected = counts(stage.detected_events);
+  const included = counts(stage.included_events);
+  const dropped = counts(stage.dropped_events);
+  const eventTypes = [...new Set([...Object.keys(detected), ...Object.keys(included), ...Object.keys(dropped)])];
+
+  return (
+    <div>
+      <p className="text-xs font-medium text-[color:var(--color-text-secondary)]">
+        {label}: {stage.detected_events.length} detected, {stage.included_events.length} included,{" "}
+        {stage.dropped_events.length} dropped
+        {stage.maximum_clips ? ` · cap ${stage.maximum_clips}` : ""}
+        {stage.target_duration_s ? ` · target ${Math.round(stage.target_duration_s / 60)} min` : ""}
+        {stage.planned_duration_s
+          ? ` · planned ${Math.round(stage.planned_duration_s / 60)} min`
+          : ""}
+      </p>
+      {eventTypes.length > 0 && (
+        <p className="mt-1 text-[11px] text-[color:var(--color-text-tertiary)]">
+          {eventTypes
+            .map((type) => `${type}: ${detected[type] ?? 0} detected / ${included[type] ?? 0} included / ${dropped[type] ?? 0} dropped`)
+            .join(" · ")}
+        </p>
+      )}
+      {stage.dropped_events.map((event) => (
+        <p key={`${event.candidate_id}-${event.event_type}`} className="mt-1 text-[11px] text-amber-300">
+          Dropped {event.event_type} at {formatSeconds(event.start_s)}: {event.reason ?? "not selected"}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function SummaryCard({ label, value, icon, mono }: { label: string; value: number | string; icon?: React.ReactNode; mono?: boolean }) {
   return (
     <Surface variant="card" dense>
@@ -141,6 +204,8 @@ function RenderRow({
   const displayName = isMatchSummary
     ? `Match summary · ${String(output?.output_metadata.summary_minutes ?? "")} min`
     : exportArtifact?.filename ?? `render_${shortenId(job.id)}`;
+  const captionStatus = output?.output_metadata.caption_status;
+  const captionEngine = output?.output_metadata.caption_engine;
   return (
     <div className="rounded-xl bg-[color:var(--color-surface-2)] border border-[color:var(--color-border-soft)] p-4 flex items-center gap-4">
       <div className="hidden sm:flex h-16 w-12 rounded-lg overflow-hidden bg-gradient-to-br from-[color:var(--color-surface-3)] to-[color:var(--color-surface-1)] items-center justify-center shrink-0">
@@ -153,6 +218,13 @@ function RenderRow({
             {job.status}
           </Badge>
           {job.pipeline && <Badge tone="muted">{job.pipeline.replace(/_/g, " ")}</Badge>}
+          {typeof captionStatus === "string" && captionStatus !== "not_attempted" && (
+            <Badge tone="muted">
+              {captionStatus === "generated"
+                ? `Captions · ${String(captionEngine ?? "ASR")}`
+                : "Captions unavailable"}
+            </Badge>
+          )}
         </div>
         <div className="mt-1 flex items-center gap-3 flex-wrap text-[11px] font-mono uppercase tracking-wider text-[color:var(--color-text-tertiary)]">
           <span>{output ? formatBytes(output.bytes) : "—"}</span>

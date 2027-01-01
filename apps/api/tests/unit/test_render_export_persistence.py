@@ -3,9 +3,10 @@ from types import SimpleNamespace
 
 import uuid
 import logging
+import os
+import subprocess
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from fastapi import Response
@@ -26,15 +27,20 @@ from api.models import (
     Upload,
 )
 from api.models.base import Base
+from api.schemas.director_plan import DIRECTOR_PLAN_VERSION, SummaryPlan
 from api.schemas.render_manifest import RenderManifest
 from api.services.intel.render_plan_adapter import RenderExecutionResult
 from api.services.r2 import UploadResult
 from api.services.render_output_persistence import persist_render_export
 from workers.scene_analysis_worker import (
+    _analysis_only_pipeline_config,
+    _build_summary_plan,
     _event_detection_provenance,
+    _detected_event_coverage,
     _persist_analysis_result,
     _reuse_existing_candidate_ids,
     _require_publishable_detection,
+    _select_candidates_with_goal_guarantee,
     _summary_target_range,
 )
 from workers.render_worker import _prepare_source_payload
@@ -224,8 +230,6 @@ def test_legacy_preview_is_remuxed_to_cached_h264_faststart(
     assert commands[0][commands[0].index("-pix_fmt") + 1] == "yuv420p"
     assert commands[0][commands[0].index("-movflags") + 1] == "+faststart"
     assert commands[0][commands[0].index("-threads") + 1] == "2"
-
-
 def test_clip_render_persists_one_output_and_export_on_retry(db_session: Session, tmp_path: Path):
     job, render_job, candidate = _make_render_rows(db_session, platform="youtube_shorts")
     mp4 = tmp_path / "clip.mp4"
@@ -425,6 +429,18 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
             artifact_metadata={"summary_minutes": 20},
         )
         db_session.commit()
+    job.pipeline_timing = {
+        "stages": {
+            "long_form_render": {
+                "status": "succeeded",
+                "error": None,
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "finished_at": "2026-01-01T00:01:00+00:00",
+                "updated_at": "2026-01-01T00:01:00+00:00",
+            }
+        }
+    }
+    db_session.commit()
 
     tenant = db_session.get(Tenant, job.tenant_id)
     assert tenant is not None
@@ -449,6 +465,7 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
     assert view.render_outputs[0].download_url == "https://media.example/attachment.mp4"
     assert view.exports[0].preview_url == "https://media.example/None.mp4"
     assert view.exports[0].download_url == "https://media.example/attachment.mp4"
+    assert view.job.pipeline_timing["stages"]["long_form_render"]["status"] == "succeeded"
 
     with (
         patch("api.services.r2.head_object", return_value={"ContentLength": mp4.stat().st_size}),
@@ -484,6 +501,99 @@ def test_long_form_summary_persists_and_is_exposed_with_download_urls(
 )
 def test_summary_intent_sets_long_form_target(intent: str, expected: tuple[float, float]):
     assert _summary_target_range(intent) == expected
+
+
+def test_analysis_worker_config_disables_all_render_stages(tmp_path: Path):
+    observed = {}
+
+    def config_factory(**kwargs):
+        observed.update(kwargs)
+        return kwargs
+
+    _analysis_only_pipeline_config(
+        config_factory,
+        source_path=tmp_path / "source.mp4",
+        workspace=tmp_path,
+        intent="analyze_summary_4",
+    )
+
+    assert observed["final_render_export_enabled"] is False
+    assert observed["long_form_enabled"] is False
+    assert observed["render_execution_enabled"] is False
+    assert observed["long_form_target_duration_min_sec"] == 240
+    assert observed["long_form_target_duration_max_sec"] == 360
+
+
+def test_persisted_summary_plan_is_versioned_ordered_and_source_bounded():
+    candidates = [
+        {
+            "candidate_id": "goal-1",
+            "start_s": 50,
+            "end_s": 75,
+            "label": "goal",
+        },
+        {
+            "candidate_id": "tackle-1",
+            "start_s": 10,
+            "end_s": 20,
+            "label": "tackle",
+        },
+    ]
+
+    plan = _build_summary_plan(
+        candidates,
+        intent="analyze_summary_4",
+        source_duration_s=180,
+    )
+
+    assert plan["version"] == "1"
+    assert plan["target_duration_s"] == 180
+    validated = SummaryPlan.model_validate(plan)
+    assert validated.output_limit == 2
+    assert DIRECTOR_PLAN_VERSION == "2"
+    assert [
+        segment["candidate_id"]
+        for segment in plan["segments"]
+        if segment["event_type"] != "context"
+    ] == [
+        "tackle-1",
+        "goal-1",
+    ]
+    assert plan["planned_duration_s"] == pytest.approx(180)
+    assert next(
+        segment for segment in plan["segments"] if segment["candidate_id"] == "goal-1"
+    )["required"] is True
+    assert all(segment["end_s"] <= plan["source_duration_s"] for segment in plan["segments"])
+
+
+@pytest.mark.parametrize(
+    ("intent", "expected_duration"),
+    [
+        ("analyze_summary_4", 240.0),
+        ("analyze_summary_10", 600.0),
+        ("analyze_summary_20", 1200.0),
+        ("analyze_summary_30", 1800.0),
+    ],
+)
+def test_summary_plan_drives_actual_duration_with_source_cap(intent: str, expected_duration: float):
+    plan = _build_summary_plan(
+        [
+            {
+                "candidate_id": "goal-1",
+                "start_s": 300,
+                "end_s": 330,
+                "label": "goal",
+            }
+        ],
+        intent=intent,
+        source_duration_s=2400,
+    )
+
+    assert plan["target_duration_s"] == expected_duration
+    assert plan["planned_duration_s"] == pytest.approx(expected_duration)
+    assert sum(
+        segment["end_s"] - segment["start_s"] for segment in plan["segments"]
+    ) == pytest.approx(expected_duration)
 
 
 def test_render_worker_downloads_r2_source_before_ffmpeg(tmp_path: Path):
@@ -591,6 +701,118 @@ def test_retry_reuses_legacy_candidate_id_for_same_detected_window(db_session: S
     assert retried_candidates[0]["candidate_id"] == str(candidate.id)
 
 
+def test_short_form_selection_keeps_every_goal_even_above_clip_cap():
+    candidates = [
+        {
+            "candidate_id": f"goal-{index}",
+            "start_s": index * 30,
+            "end_s": index * 30 + 15,
+            "label": "goal",
+            "fi_score": 8,
+        }
+        for index in range(7)
+    ] + [
+        {
+            "candidate_id": "best-save",
+            "start_s": 240,
+            "end_s": 255,
+            "label": "save",
+            "fi_score": 10,
+        },
+        {
+            "candidate_id": "weak-dribble",
+            "start_s": 270,
+            "end_s": 285,
+            "label": "dribble",
+            "fi_score": 2,
+        },
+    ]
+
+    selected = _select_candidates_with_goal_guarantee(candidates, [], maximum=6)
+
+    assert {candidate["candidate_id"] for candidate in selected} == {
+        f"goal-{index}" for index in range(7)
+    }
+
+
+def test_short_form_selects_best_available_action_events_within_cap():
+    candidates = [
+        {"candidate_id": "low-dribble", "start_s": 0, "end_s": 10, "label": "dribble", "fi_score": 4},
+        {"candidate_id": "best-dribble", "start_s": 10, "end_s": 20, "label": "dribble", "fi_score": 9},
+        {"candidate_id": "best-tackle", "start_s": 20, "end_s": 30, "label": "tackle", "fi_score": 8},
+        {"candidate_id": "best-save", "start_s": 30, "end_s": 40, "label": "save", "fi_score": 10},
+    ]
+
+    selected = _select_candidates_with_goal_guarantee(candidates, [], maximum=3)
+
+    assert {candidate["candidate_id"] for candidate in selected} == {
+        "best-dribble",
+        "best-tackle",
+        "best-save",
+    }
+
+
+def test_coverage_reports_dropped_action_and_includes_all_goals_long_form():
+    candidates = [
+        {
+            "candidate_id": "goal-1",
+            "start_s": 10,
+            "end_s": 20,
+            "label": "goal",
+            "fi_score": 8,
+        },
+        {
+            "candidate_id": "save-1",
+            "start_s": 30,
+            "end_s": 40,
+            "label": "save",
+            "fi_score": 7,
+        },
+        {
+            "candidate_id": "goal-2",
+            "start_s": 50,
+            "end_s": 60,
+            "label": "goal",
+            "fi_score": 9,
+        },
+    ]
+    selected = _select_candidates_with_goal_guarantee(candidates, [], maximum=1)
+    summary_plan = _build_summary_plan(
+        candidates,
+        intent="analyze_summary_4",
+        source_duration_s=240,
+    )
+
+    coverage = _detected_event_coverage(
+        candidates,
+        selected,
+        summary_plan,
+        short_clip_limit=1,
+    )
+
+    assert {event["candidate_id"] for event in coverage["short_form"]["included_events"]} == {
+        "goal-1",
+        "goal-2",
+    }
+    assert coverage["short_form"]["dropped_events"] == [
+        {
+            "candidate_id": "save-1",
+            "event_type": "save",
+            "start_s": 30.0,
+            "end_s": 40.0,
+            "reason": (
+                "not included because the short-form cap was reserved for goals "
+                "or higher-ranked detected moments"
+            ),
+        }
+    ]
+    assert {event["candidate_id"] for event in coverage["long_form"]["included_events"]} == {
+        "goal-1",
+        "goal-2",
+        "save-1",
+    }
+
+
 def test_fallback_detection_provenance_is_read_from_event_generation_stage():
     result = {"truth_stage_summary": {"event_generation": "real"}}
     report = {
@@ -640,17 +862,19 @@ def test_retry_requeues_exportless_job_in_place(
         )
     )
     db_session.commit()
-    queue = type("FakeQueue", (), {"enqueue": lambda self, *args, **kwargs: None})()
+    queue = type("FakeQueue", (), {"enqueue": Mock()})()
 
     with (
         patch("api.routers.jobs.check_match_quota") as quota,
-        patch("api.routers.jobs.queue_for", return_value=queue),
+        patch("api.routers.jobs.queue_for", return_value=queue) as queue_for,
     ):
         retried = retry_job(job.id, tenant, db_session)
 
     assert retried.id == str(job.id)
     assert retried.status == "retrying"
-    quota.assert_not_called()  # retry must not re-check monthly quota
+    quota.assert_called_once()
+    assert queue_for.call_args.args == ("render-cpu",)
+    assert queue.enqueue.call_args.args[0] == "workers.render_worker.execute_render_job"
 
 
 def test_duplicate_in_flight_job_is_returned_only_after_quota_check(db_session: Session):
@@ -690,7 +914,8 @@ def test_duplicate_in_flight_job_is_returned_only_after_quota_check(db_session: 
         )
 
     assert response.id == str(job.id)
-    quota.assert_called_once()    ;queue_for.assert_not_called()
+    quota.assert_called_once()
+    queue_for.assert_not_called()
 
 
 def test_summary_intent_rejects_unsupported_minutes():
@@ -705,8 +930,6 @@ def test_summary_intent_accepts_four_minutes():
 
     request = JobCreate(upload_id=uuid.uuid4(), intent="analyze_summary_4")
     assert request.intent == "analyze_summary_4"
-
-
 @pytest.mark.parametrize(
     ("filename", "content_type"),
     [
@@ -760,3 +983,29 @@ def test_upload_completion_failure_persists_visible_error(db_session: Session):
     assert error.value.status_code == 422
     assert upload.status == "failed"
     assert "not found in storage" in upload.upload_metadata["error"]
+
+
+def test_worker_entrypoint_consumes_render_cpu_queue(tmp_path: Path):
+    rq = tmp_path / "rq"
+    captured_args = tmp_path / "rq-args"
+    rq.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RQ_ARGS"\n')
+    rq.chmod(0o755)
+    worker_entrypoint = Path(__file__).resolve().parents[2] / "start-worker.sh"
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "REDIS_URL": "redis://example.test/0",
+        "RQ_ARGS": str(captured_args),
+    }
+
+    subprocess.run(["sh", str(worker_entrypoint)], check=True, env=env)
+
+    assert captured_args.read_text().splitlines() == [
+        "worker",
+        "--url",
+        "redis://example.test/0",
+        "q:render-cpu",
+        "q:cv",
+        "q:llm",
+        "q:export",
+    ]

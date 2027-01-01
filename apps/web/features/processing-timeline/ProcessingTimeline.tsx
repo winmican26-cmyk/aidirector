@@ -9,6 +9,7 @@ import { useJobView } from "@/hooks/useJobView";
 import { currentStage } from "@/services/pipeline-stages";
 import { useApi } from "@/lib/api/runtime";
 import { formatRelativeTime } from "@/lib/format";
+import type { PersistedPipelineStage } from "@/lib/api/types";
 
 interface Props {
   jobId: string;
@@ -32,7 +33,33 @@ export function ProcessingTimeline({ jobId }: Props) {
   const active = currentStage(stages);
   const totalElapsed = stages.reduce((acc, s) => acc + (s.elapsed_seconds ?? 0), 0);
   const failedStage = stages.find((s) => s.status === "failed");
-  const missingExports = view.job.status === "succeeded" && view.exports.length === 0;
+  const expectedClipExports = new Set(
+    (view.director_plan?.selected_candidates ?? []).flatMap((candidate) =>
+      candidate.variants.map((variant) => `${candidate.candidate_id}:${variant.platform}`),
+    ),
+  );
+  const renderByOutput = new Map(
+    view.render_outputs.map((output) => [
+      output.id,
+      view.render_jobs.find((render) => render.id === output.render_job_id),
+    ]),
+  );
+  const actualClipExports = new Set<string>();
+  for (const artifact of view.exports) {
+    if (artifact.artifact_metadata.kind !== "clip") continue;
+    const render = renderByOutput.get(artifact.render_output_id);
+    if (render) actualClipExports.add(`${render.candidate_id}:${artifact.platform}`);
+  }
+  const hasSummaryExport = view.exports.some(
+    (artifact) =>
+      artifact.platform === "long_form" && artifact.artifact_metadata.kind === "long_form",
+  );
+  const missingExports =
+    view.job.status === "succeeded" &&
+    (expectedClipExports.size === 0 ||
+      [...expectedClipExports].some((key) => !actualClipExports.has(key)) ||
+      !hasSummaryExport);
+  const persistedStages = view.job.pipeline_timing?.stages ?? {};
 
   async function onRetry() {
     if (!endpoints) {
@@ -55,6 +82,9 @@ export function ProcessingTimeline({ jobId }: Props) {
     return (
       <div className="space-y-4">
         <PipelineErrorCard jobId={jobId} failedStage={failedStage} errorMessage={view.job.error} />
+        {Object.keys(persistedStages).length > 0 && (
+          <PersistedStageList stages={persistedStages} />
+        )}
       </div>
     );
   }
@@ -135,7 +165,35 @@ export function ProcessingTimeline({ jobId }: Props) {
           ))}
         </div>
       </Surface>
+      {Object.keys(persistedStages).length > 0 && (
+        <PersistedStageList stages={persistedStages} />
+      )}
     </div>
+  );
+}
+
+function PersistedStageList({ stages }: { stages: Record<string, PersistedPipelineStage> }) {
+  return (
+    <Surface variant="card">
+      <h3 className="mb-3 text-sm font-semibold uppercase tracking-[0.18em] text-[color:var(--color-text-secondary)]">
+        Persisted stage status
+      </h3>
+      <div className="space-y-3">
+        {Object.entries(stages).map(([name, stage]) => (
+          <div key={name} className="flex items-start justify-between gap-4 text-sm">
+            <div>
+              <p className="font-medium">{name.replace(/[_:]/g, " ")}</p>
+              {stage.error && (
+                <p role="status" className="mt-1 text-xs text-[color:var(--color-status-failed)]">
+                  {stage.error}
+                </p>
+              )}
+            </div>
+            <Badge tone="muted">{stage.status}</Badge>
+          </div>
+        ))}
+      </div>
+    </Surface>
   );
 }
 

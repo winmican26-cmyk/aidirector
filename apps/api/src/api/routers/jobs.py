@@ -95,6 +95,7 @@ class JobRowOut(BaseModel):
     cost_budget_cents: int
     cost_actual_cents: int
     created_at: str
+    pipeline_timing: dict[str, Any] | None = None
 
 
 @router.post("", response_model=JobRowOut, status_code=status.HTTP_201_CREATED)
@@ -152,7 +153,7 @@ def create_job(request: Request, req: JobCreate, tenant: TenantRow, db: DbSessio
     db.commit()
 
     try:
-        _enqueue_pipeline_job(job, upload)
+        _enqueue_pipeline_job(job, upload, db)
     except Exception as exc:
         from api.services.state_transitions import transition
 
@@ -299,7 +300,7 @@ def replay_job(
     db.commit()
 
     try:
-        _enqueue_pipeline_job(replay, upload)
+        _enqueue_pipeline_job(replay, upload, db)
     except Exception as exc:
         from api.services.state_transitions import transition
 
@@ -349,7 +350,7 @@ def retry_job(
         raise HTTPException(status.HTTP_409_CONFLICT, "Only failed or export-incomplete jobs can be retried")
 
     plan = getattr(tenant, "plan", "starter") or "starter"
-    
+    check_match_quota(db, tenant_id=str(tenant.id), plan=plan)
 
     from api.services.state_transitions import transition
 
@@ -369,7 +370,12 @@ def retry_job(
     db.commit()
 
     try:
-        _enqueue_pipeline_job(job, upload)
+        _enqueue_pipeline_job(
+            job,
+            upload,
+            db,
+            resume_from_saved_plan=_has_saved_director_plan(db, job),
+        )
     except Exception as exc:
         transition(db, job, JobStatus.FAILED.value, reason="retry_enqueue_failed")
         job.error = f"Could not enqueue processing retry: {exc}"
@@ -438,9 +444,27 @@ def _job_has_missing_exports(db, job: Job) -> bool:
     return expected != actual or not has_summary
 
 
-def _enqueue_pipeline_job(job: Job, upload: Upload) -> None:
+def _has_saved_director_plan(db: DbSession, job: Job) -> bool:
+    return (
+        db.execute(
+            select(DirectorPlan.id).where(
+                DirectorPlan.job_id == job.id,
+                DirectorPlan.tenant_id == job.tenant_id,
+            )
+        ).first()
+        is not None
+    )
+
+
+def _enqueue_pipeline_job(
+    job: Job,
+    upload: Upload,
+    db: DbSession,
+    *,
+    resume_from_saved_plan: bool = False,
+) -> None:
     """Dispatch an API job with bounded RQ retries and terminal failure reporting."""
-    if job.intent == "render":
+    if job.intent == "render" or resume_from_saved_plan:
         queue_for("render-cpu").enqueue(
             "workers.render_worker.execute_render_job",
             {"job_id": str(job.id), "source_uri": str(upload.r2_key)},
@@ -855,4 +879,5 @@ def _serialize(job: Job) -> JobRowOut:
         cost_budget_cents=job.cost_budget_cents,
         cost_actual_cents=job.cost_actual_cents,
         created_at=job.created_at.isoformat(),
+        pipeline_timing=job.pipeline_timing,
     )

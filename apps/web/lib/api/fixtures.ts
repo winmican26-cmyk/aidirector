@@ -64,6 +64,7 @@ const job: Job = {
   cost_budget_cents: 30,
   cost_actual_cents: 18,
   created_at: ISO(-11),
+  pipeline_timing: null,
 };
 
 const scenes: Scene[] = [

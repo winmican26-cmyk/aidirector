@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -19,7 +20,8 @@ log = logging.getLogger(__name__)
 def mark_job_retrying(job_id: str, error: str) -> None:
     """Keep the API job visibly retrying between RQ attempts."""
     with SessionLocal() as db:
-        job = db.execute(select(Job).where(Job.id == job_id)).scalar_one_or_none()
+        job_uuid = uuid.UUID(job_id)
+        job = db.execute(select(Job).where(Job.id == job_uuid)).scalar_one_or_none()
         if job is None or job.status in {
             JobStatus.SUCCEEDED.value,
             JobStatus.FAILED.value,
@@ -44,8 +46,8 @@ def mark_job_failed(
     del connection, exc_type, traceback
     try:
         payload = rq_job.args[0]
-        job_id = str(payload["job_id"])
-    except (AttributeError, IndexError, KeyError, TypeError):
+        job_id = uuid.UUID(str(payload["job_id"]))
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         log.exception("job_failure_callback: could not read job_id from RQ payload")
         return
 
